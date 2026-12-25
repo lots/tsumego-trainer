@@ -16,8 +16,8 @@ import { launchAndConnect } from './cdp.mjs'
 const ROOT = path.resolve(import.meta.dirname, '..')
 // Optional sample data is not shipped with this repo; skip cleanly on a fresh clone.
 const DATA_FILE = path.join(ROOT, 'problems', 'problems-data.js')
-if (!fs.existsSync(DATA_FILE) || !fs.readFileSync(DATA_FILE, 'utf8').includes('tom-chuji-001')) {
-  console.log('verify-live skipped: the optional local sample puzzle set (tom-chuji ids) is not installed.')
+if (!fs.existsSync(DATA_FILE) || !fs.readFileSync(DATA_FILE, 'utf8').includes('ggg-easy-001')) {
+  console.log('verify-live skipped: the Go Game Guru sample set (ggg-easy ids) is not installed.')
   process.exit(0)
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))

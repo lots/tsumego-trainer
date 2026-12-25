@@ -6,7 +6,7 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import GoBoard from '@sabaki/go-board'
 import { buildPuzzle, nodeMove, classifyComment } from '../src/puzzle-model.js'
-import { loadData, ROOT, dataTest } from './helpers.mjs'
+import { loadData, ROOT, dataTest, gggTest } from './helpers.mjs'
 
 function replayIssues(puzzle) {
   const issues = []
@@ -63,10 +63,12 @@ dataTest('every problem parses, is black-to-play, has setup stones and a branchi
     assert.ok(p.branchNodes >= 1, meta.id)
     assert.ok(p.moveNodes >= 3, meta.id)
     assert.equal(typeof p.prompt, 'string', meta.id) // some source problems have no comment at the root
-    // Main line terminates in an explicit success comment.
-    const last = p.mainLine[p.mainLine.length - 1]
-    assert.equal(p.meta.get(last).cls, 'success', `${meta.id} main line success`)
-    assert.equal(classifyComment(p.meta.get(last).comment), 'success')
+    // The first-child main line contains an explicit success marker. Go Game
+    // Guru sometimes keeps an explanatory child AFTER the "Correct" node, so
+    // the literal last node is not necessarily the success node.
+    const successNode = p.mainLine.find((n) => p.meta.get(n).cls === 'success')
+    assert.ok(successNode, `${meta.id} main line has a success marker`)
+    assert.equal(classifyComment(p.meta.get(successNode).comment), 'success')
     // No illegal moves anywhere in the tree.
     const issues = replayIssues(p)
     assert.deepEqual(issues, [], `${meta.id}: legal solution tree`)
@@ -101,8 +103,35 @@ dataTest('all solution main lines are solvable and reference the recorded final 
 
 dataTest('manifest metadata agrees with the files', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'problems', 'manifest.json'), 'utf8'))
-  assert.equal(manifest.meta.generator, 'tools/import.mjs')
+  assert.ok(manifest.meta.generator)
   assert.equal(manifest.meta.count, manifest.problems.length)
-  assert.ok(manifest.meta.seed && manifest.meta.seed.sourceFiles >= manifest.problems.length)
+  // seed describes the last import, so sourceFiles is not comparable to the
+  // merged dataset's total problem count when --add has been used.
+  assert.ok(manifest.meta.seed && Number.isFinite(manifest.meta.seed.sourceFiles))
   assert.ok(manifest.problems.every((p) => p.id && p.file && p.source))
+})
+
+gggTest('Go Game Guru set: 3 collections of 140, credited and licence-complete', () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'problems', 'manifest.json'), 'utf8'))
+  assert.equal(manifest.problems.length, 420)
+  assert.deepEqual(
+    manifest.meta.collections.map((c) => [c.id, c.count]),
+    [['ggg-easy', 140], ['ggg-intermediate', 140], ['ggg-hard', 140]],
+  )
+  assert.equal(new Set(manifest.problems.map((p) => p.set)).size, 3)
+  assert.equal(manifest.problems.filter((p) => p.set === 'ggg-easy').length, 140)
+  assert.equal(manifest.problems.filter((p) => p.set === 'ggg-intermediate').length, 140)
+  assert.equal(manifest.problems.filter((p) => p.set === 'ggg-hard').length, 140)
+  assert.equal(manifest.meta.source.revision, 'eee12b2e39d59dbe81a8b9eaa7d4f103978d9224')
+  assert.equal(manifest.meta.license.id, 'CC-BY-NC-SA-4.0')
+  assert.match(manifest.meta.credit.attribution, /An Younggil/)
+  assert.match(manifest.meta.credit.attribution, /David Ormerod/)
+  assert.ok(fs.existsSync(path.join(ROOT, 'problems', manifest.meta.license.file)), 'licence text is present')
+  assert.ok(fs.existsSync(path.join(ROOT, 'problems', manifest.meta.credit.attributionFile)), 'attribution is present')
+  assert.ok(fs.existsSync(path.join(ROOT, 'THIRD_PARTY_NOTICES.md')), 'repo third-party notice is present')
+  for (const p of manifest.problems) {
+    assert.equal(p.source.url, 'https://gogameguru.com/')
+    assert.ok(p.prompt === '' || !/https?:|^Black to play/i.test(p.prompt), `${p.id} prompt cleaned`)
+    assert.ok(p.id.startsWith(p.set + '-'), `${p.id} id matches set`)
+  }
 })

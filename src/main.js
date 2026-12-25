@@ -705,14 +705,31 @@ function renderDone() {
 function renderDeckModal() {
   const st = stats()
   const ts = now()
-  const cells = PROBLEMS.map((p) => {
-    const c = prog().cards[p.id]
+  const cards = prog().cards
+  const groups = []
+  for (const p of PROBLEMS) {
+    let g = groups[groups.length - 1]
+    if (!g || g.set !== p.set) {
+      g = { set: p.set, id: p.set, title: p.setTitle, items: [] }
+      groups.push(g)
+    }
+    g.items.push(p)
+  }
+  const cellFor = (p) => {
+    const c = cards[p.id]
     let cls = 'new'
     if (c) {
       if (c.phase === 'learning') cls = 'learning'
       else if (c.phase === 'review') cls = c.due <= ts ? 'due' : 'scheduled'
     }
     return `<button class="deck-cell st-${cls}${app.currentId === p.id ? ' current' : ''}" data-action="start-card" data-id="${esc(p.id)}" title="${esc(`${p.setTitle} · ${p.label}`)}">${String(p.index).padStart(2, '0')}</button>`
+  }
+  const sections = groups.map((g) => {
+    const done = g.items.filter((p) => cards[p.id]).length
+    return `<section class="deck-set" data-set="${esc(g.id)}">
+        <div class="deck-set-head"><h3 class="deck-set-title">${esc(g.title)}</h3><span class="deck-set-meta">${esc(t('deckSetMeta', { done, total: g.items.length }))}</span></div>
+        <div class="deck-grid">${g.items.map(cellFor).join('')}</div>
+      </section>`
   }).join('')
   return `<div class="overlay" data-action="backdrop">
     <div class="modal deck-modal" role="dialog" aria-modal="true" aria-label="${esc(t('deckTitle'))}">
@@ -726,7 +743,7 @@ function renderDeckModal() {
         <span><i class="lg due"></i>${esc(t('deckLegendDue'))}</span>
         <span><i class="lg scheduled"></i>${esc(t('deckLegendScheduled'))}</span>
       </div>
-      <div class="deck-grid">${cells}</div>
+      <div class="deck-sets">${sections}</div>
       <p class="micro center">${esc(t('deckHint'))}</p>
     </div>
   </div>`
@@ -860,6 +877,9 @@ function renderSettingsModal() {
     .map(([v, label]) => `<option value="${v}" ${s.view === v ? 'selected' : ''}>${esc(label)}</option>`).join('')
   const pickOpts = [['sequence', t('pickModeSequence')], ['random', t('pickModeRandom')]]
     .map(([v, label]) => `<option value="${v}" ${(prefs.pickMode || 'sequence') === v ? 'selected' : ''}>${esc(label)}</option>`).join('')
+  const credit = DATA && DATA.meta && DATA.meta.credit
+  const creditHtml = credit ? `<p class="body-text">${esc(t('aboutData', { attribution: credit.attribution, license: credit.license }))}</p>
+      <p class="body-text micro"><a href="${esc(credit.sourceUrl)}" target="_blank" rel="noopener">${esc(t('aboutSourceLink'))}</a> · <a href="${esc(credit.licenseUrl)}" target="_blank" rel="noopener">${esc(t('aboutLicenseLink'))}</a></p>` : ''
   return `<div class="overlay" data-action="backdrop">
     <div class="modal settings-modal" role="dialog" aria-modal="true" aria-label="${esc(t('settingsTitle'))}">
       <div class="modal-head">
@@ -888,6 +908,7 @@ function renderSettingsModal() {
       <hr class="sep">
       <h3>${esc(t('aboutTitle'))}</h3>
       <p class="body-text">${esc(t('aboutBody'))}</p>
+      ${creditHtml}
       <h3>${esc(t('shortcutsTitle'))}</h3>
       <p class="body-text">${esc(t('shortcutsBody'))}</p>
       <div class="modal-foot"><span class="modal-version">${esc(APP_NAME)} · v${esc(APP_VERSION)}</span><button class="btn solid" data-action="close-modal">${esc(t('close'))}</button></div>
@@ -898,6 +919,7 @@ function renderSettingsModal() {
 function html() {
   const finished = app.finished || !app.session
   const u = activeUser()
+  const credit = DATA && DATA.meta && DATA.meta.credit
   return `${renderTopbar()}
   <main class="layout${finished ? ' is-finished' : ''}">
     ${renderInfo()}
@@ -911,7 +933,9 @@ function html() {
     <span class="dot">·</span>
     <span class="footer-version">${esc(APP_NAME)} <strong>v${esc(APP_VERSION)}</strong></span>
     <span class="dot">·</span>
-    <span>${esc(t('footerNote'))}</span>
+    <span>${esc(t('footerNote'))}</span>${credit ? `
+    <span class="dot">·</span>
+    <a class="footer-credit" href="${esc(credit.sourceUrl)}" target="_blank" rel="noopener">${esc(t('footerCredit'))}</a>` : ''}
   </footer>`
 }
 

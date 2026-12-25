@@ -4,7 +4,7 @@ import {
   classifyComment, sgfToPoint, pointToSgf, nodeMove, nodeComment,
   buildPuzzle, firstCorrectChild, isCorrectChild, mainLineTerminalComment,
 } from '../src/puzzle-model.js'
-import { puzzleById, sampleTest } from './helpers.mjs'
+import { puzzleById, loadData, sampleTest } from './helpers.mjs'
 
 test('comment classification handles success, failure and the tricky refutations', () => {
   assert.equal(classifyComment('恭喜答对'), 'success')
@@ -20,6 +20,17 @@ test('comment classification handles success, failure and the tricky refutations
   assert.equal(classifyComment('换种方法试试'), 'failure')
   assert.equal(classifyComment('唯一的应手'), 'neutral')
   assert.equal(classifyComment(''), 'neutral')
+  // Go Game Guru English markers: "Correct"/"Also correct" succeed, while an
+  // "Almost correct ..." near miss must stay a failure — and "mistake" in an
+  // explanation of a winning line must not turn it into a failure.
+  assert.equal(classifyComment('Correct'), 'success')
+  assert.equal(classifyComment('Also correct.'), 'success')
+  assert.equal(classifyComment('This is also correct.'), 'success')
+  assert.equal(classifyComment("Correct. It's a ko."), 'success')
+  assert.equal(classifyComment("Correct. Black's unconditionally alive because White made a mistake with A."), 'success')
+  assert.equal(classifyComment("Almost correct, but Black can't atari now, so White lives."), 'failure')
+  assert.equal(classifyComment('Almost got it, have another go.'), 'failure')
+  assert.equal(classifyComment("It's a ko, but Black can do better."), 'neutral')
 })
 
 test('SGF coordinates map to zero-based board points and back', () => {
@@ -31,29 +42,29 @@ test('SGF coordinates map to zero-based board points and back', () => {
 })
 
 sampleTest('nodeMove reads B/W moves and ignores setup-only nodes', () => {
-  const p = puzzleById('tom-chuji-001')
+  const p = puzzleById('ggg-easy-001')
   const first = p.root.children[0]
-  assert.deepEqual(nodeMove(first), { color: 'B', x: 4, y: 0 }) // B[ea]
+  assert.deepEqual(nodeMove(first), { color: 'B', x: 17, y: 18 }) // B[rs]
   assert.equal(nodeMove(p.root), null)
 })
 
 sampleTest('problem 1: setup, toPlay, prompt, main line and success marker', () => {
-  const p = puzzleById('tom-chuji-001')
+  const p = puzzleById('ggg-easy-001')
   assert.equal(p.size, 19)
   assert.equal(p.toPlay, 'B')
-  assert.equal(p.prompt, '黑先')
-  assert.ok(p.setup.length >= 20)
+  assert.match(p.prompt, /^Black to play\./)
+  assert.ok(p.setup.length >= 14)
   assert.ok(p.setup.some((s) => s.color === 'B') && p.setup.some((s) => s.color === 'W'))
   assert.equal(p.hasSuccessMarkers, true)
   assert.equal(p.solutionKind, 'tree')
-  assert.deepEqual(p.mainLine.map((n) => nodeMove(n) && (n.data.B || n.data.W)[0]), ['ea', 'da', 'db', 'fa', 'fb', 'ca', 'dc'])
-  assert.equal(nodeComment(p.mainLine.at(-1)), '恭喜答对！')
-  assert.match(mainLineTerminalComment(p, p.root), /恭喜答对/)
+  assert.deepEqual(p.mainLine.map((n) => nodeMove(n) && (n.data.B || n.data.W)[0]), ['rs', 'rr', 'ns'])
+  assert.equal(nodeComment(p.mainLine.at(-1)), 'Correct')
+  assert.match(mainLineTerminalComment(p, p.root), /Correct/)
   assert.equal(p.meta.get(p.mainLine.at(-1)).cls, 'success')
 })
 
 sampleTest('the crop view contains the setup stones and every move, with padding inside the board', () => {
-  for (const id of ['tom-chuji-001', 'tom-chuji-002', 'tom-chuji-018', 'tom-chuji-040', 'tom-chuji-100']) {
+  for (const id of ['ggg-easy-001', 'ggg-easy-028', 'ggg-intermediate-001', 'ggg-hard-104', 'ggg-hard-080']) {
     const p = puzzleById(id)
     const v = p.view.crop
     assert.ok(v.x0 >= 0 && v.y0 >= 0 && v.x1 < p.size && v.y1 < p.size, `${id}: crop inside board`)
@@ -70,8 +81,7 @@ sampleTest('the crop view contains the setup stones and every move, with padding
 })
 
 sampleTest('alternative correct children are recognised (3 problems of the seed set)', () => {
-  let altProblems = 0
-  for (const id of ['tom-chuji-001', 'tom-chuji-007', 'tom-chuji-011']) {
+  for (const id of ['ggg-easy-001', 'ggg-easy-028', 'ggg-easy-030']) {
     const p = puzzleById(id)
     let found = 0
     const seen = new Set()
@@ -83,25 +93,28 @@ sampleTest('alternative correct children are recognised (3 problems of the seed 
       for (const c of node.children || []) walk(c)
     })(p.root)
     assert.ok(found > 0, `${id}: has a node with more than one correct child`)
-    altProblems += 1
   }
-  assert.equal(altProblems, 3)
 
-  // Wrong siblings must still be rejected even though they sit next to a correct one.
-  const p = puzzleById('tom-chuji-001')
-  let node = p.root
-  while ((node.children || []).length && !((node.children || []).some((c) => p.meta.get(c).hasPositive) && node.children.filter((c) => isCorrectChild(p, node, c)).length > 1)) {
-    node = node.children[0]
-  }
-  const correct = node.children.filter((c) => isCorrectChild(p, node, c))
-  const wrong = node.children.filter((c) => !isCorrectChild(p, node, c))
-  assert.ok(correct.length > 1)
-  for (const c of correct) assert.equal(isCorrectChild(p, node, c), true)
-  for (const c of wrong) assert.equal(isCorrectChild(p, node, c), false)
+  // Wrong siblings must still be rejected even though they sit next to correct
+  // ones. ggg-easy-028 has a node with two correct moves and one refuted move.
+  const p = puzzleById('ggg-easy-028')
+  let mixed = null
+  const seen = new Set()
+  ;(function walk(node) {
+    if (seen.has(node) || mixed) return
+    seen.add(node)
+    const good = (node.children || []).filter((c) => isCorrectChild(p, node, c))
+    const bad = (node.children || []).filter((c) => !isCorrectChild(p, node, c))
+    if (good.length > 1 && bad.length > 0) mixed = { node, good, bad }
+    for (const c of node.children || []) walk(c)
+  })(p.root)
+  assert.ok(mixed, 'a node mixes several correct children with a wrong sibling')
+  for (const c of mixed.good) assert.equal(isCorrectChild(p, mixed.node, c), true)
+  for (const c of mixed.bad) assert.equal(isCorrectChild(p, mixed.node, c), false)
 })
 
 sampleTest('firstCorrectChild follows the main line and is defined for every main-line node', () => {
-  const p = puzzleById('tom-chuji-001')
+  const p = puzzleById('ggg-easy-001')
   let node = p.root
   let steps = 0
   while (node.children && node.children.length) {
@@ -114,8 +127,9 @@ sampleTest('firstCorrectChild follows the main line and is defined for every mai
   }
 })
 
-sampleTest('all 100 imported problems are well formed', () => {
-  const p = puzzleById('tom-chuji-050')
+sampleTest('all 420 imported problems are well formed', () => {
+  assert.equal(loadData().problems.length, 420)
+  const p = puzzleById('ggg-intermediate-008') // has trailing text after its success node
   assert.equal(p.hasSuccessMarkers, true)
   assert.equal(p.toPlay, 'B')
   assert.equal(p.solutionKind, 'tree')

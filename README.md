@@ -7,9 +7,11 @@ accounts, no external requests.
 
 **Public repo:** <https://github.com/lots/tsumego-trainer>
 
-- **Bring your own puzzle data**: this repository ships **without any puzzles** — no
-  SGFs and no generated problem bundle. Import a compatible collection into a local
-  `problems/` folder (see [Problem data](#problem-data-not-included)).
+- **Three Go Game Guru collections** (420 problems): **Easy / Intermediate / Hard**,
+  140 each. The public code repo ships without puzzle files; `tools/import-ggg.mjs`
+  rebuilds the three collections locally from the CC BY-NC-SA 4.0
+  [Go Game Guru Weekly Go Problems](https://github.com/gogameguru/go-problems) source
+  (see [Problem data](#problem-data)).
 - Answer judging reads the **real SGF answer tree**: correct moves are accepted,
   wrong branches are shown with the opponent's refutation and a comment such as
   “被吃啦”, and alternative correct lines are accepted too.
@@ -36,16 +38,19 @@ accounts, no external requests.
 
 ## Quick start
 
-**This repo ships without puzzle data.** Out of the box the page opens on a
-“Problem data not found” notice. You need Node.js and a compatible SGF collection
-(see [Problem data](#problem-data-not-included)); `problems/` is gitignored.
+The three collections are generated into the gitignored `problems/` folder. Clone the
+[Go Game Guru problems repo](https://github.com/gogameguru/go-problems) somewhere
+read-only, then:
 
 ```powershell
 npm install
-node tools/import.mjs --source "<path to your SGF folder>" --limit 100   # → problems/
-npm run build                                                           # src/ → app.js
-npm start                                                               # → http://127.0.0.1:8080/
+node tools/import-ggg.mjs --source "<path to go-problems checkout>"   # → problems/ (420 SGFs, 3 sets)
+npm run build                                                          # src/ → app.js
+npm start                                                              # → http://127.0.0.1:8080/
 ```
+
+Other compatible SGF folders can still be imported with `tools/import.mjs` (see
+[Importing other SGFs](#importing-other-sgfs)).
 
 ### One-click on Windows
 
@@ -83,7 +88,8 @@ npm run build             # src/main.js (+ imports) → app.js
 npm test                  # unit tests (node --test); data-dependent suites skip without local data
 npm run e2e               # real-browser checks; needs the optional local sample data + Chrome/Edge
 npm run verify:live       # launcher lifecycle; needs the optional local sample data
-node tools/import.mjs --source "<dir>" --limit 100   # re-derive problems/ from a compatible SGF folder
+node tools/import-ggg.mjs --source "<go-problems checkout>"   # rebuild the 3 Go Game Guru sets
+node tools/import.mjs --source "<dir>" --limit 100           # re-derive problems/ from another SGF folder
 npm run site              # assemble deployable static site in dist/ (requires problems/)
 ```
 
@@ -102,7 +108,8 @@ npm run site              # assemble deployable static site in dist/ (requires p
 | **Show answer** | Replays the recorded **main line from the initial position** and marks every surviving stone on the final board with its move number (1…N), so the order is visible at a glance. A move whose stone was captured later is not numbered on the board (no floating number on an empty point) but still appears in the answer-order card. That card lists each move in order — number, colour, coordinate — and capture moves get a chip (“提 N 子” / “captures N”) plus a red **+N** badge on the capturing stone; a total line reports all captured stones (“提子合计：N 子”). Moves that capture nothing are not flagged. The answer is canonical (always move 1 → end), even if you had already played some correct moves before revealing. |
 | **Undo** | Steps back to the previous user decision (pops the auto reply too). |
 | **Skip / restart round** | Skip leaves the card for later; done screen offers to restart the round with skipped cards. |
-| **Library** | Library modal: one numbered cell per problem, coloured by state — not seen / learning / due / scheduled — click to practise any problem. |
+| **Collections** | 420 **Go Game Guru Weekly Go Problems** in three collections — **Easy**, **Intermediate**, **Hard** (140 each). Bank order walks Easy → Intermediate → Hard; the library shows the three groups separately. |
+| **Library** | Library modal: every problem as a numbered cell, grouped by collection and coloured by state — not seen / learning / due / scheduled — click to practise any problem. |
 | **Info panel** | Set & number, side to play, original task comment (`黑先白死` …), mistakes & hints this attempt, next review date, deck progress, today's solved / clean solvers / streak. |
 | **Board view** | Cropped “Local” view around the stones (better on phones) or the full 19×19 board. Both options are always shown as a segmented switch **[ Local | Full board ]**; the dark highlighted option is the current state, the other stays visible as the next option you can click. Coordinates use Go letters (no I) and row numbers from 19. |
 | **8 forms** | Each presentation draws one of the 8 dihedral orientations of the problem (“4 corners, 8 variations”): original form **23%**, each of the other 7 forms **11%**. The active orientation is shown in the info panel as “Form X / 8” / “形态 X / 8”. |
@@ -130,12 +137,19 @@ A compatible problem is a *branching answer tree*:
 `src/puzzle-model.js` classifies comments conservatively:
 
 - **success**: contains 恭喜 / 答对 / 佩服 and does **not** contain a failure word
+  — or, for Go Game Guru, an English comment starting with `Correct` / `Also correct` /
+  `This is also correct` (case-insensitive)
 - **failure**: 失败 / 没成功 / 不成功 / 未成功 / 重来 / 再做 / 再想 / 换种 / 再一种 / 不对 / 不行 / 错了 / 被吃 / 自杀
+  — or the English near-miss phrases `Almost correct…`, `Almost got it…`, `have another go`,
+  `not correct`, `wrong`, `incorrect`, `try again`
 
 This avoids classic false positives such as `成劫杀，正解是无条件杀。请再做一遍！`
-(contains “正解” but is a failure) or `双活，这次你没成功`. A child counts as correct
-when its subtree contains a success leaf, and `tools/import.mjs` only accepts sets
-whose main line ends in an explicit success comment. In `src/session.js`:
+(contains “正解” but is a failure), `双活，这次你没成功`, or Go Game Guru's
+`Almost correct, but …`. A child counts as correct when its subtree contains a
+success node. The success marker may sit at an **internal** node: the trainer
+finishes there, and trailing explanations below it (Go Game Guru sometimes adds one)
+are never played. Both importers check the main line for an explicit success marker.
+In `src/session.js`:
 
 1. a legal user move not matching any child → `wrong / off-tree`, 1 mistake, transient ✗ on the board;
 2. a child that is not correct → `wrong / refuted`, 1 mistake, the child's main line
@@ -299,13 +313,44 @@ How it works:
   rotated/reflected board.
 - The active form is displayed in the problem card: **Form 3 / 8** / **形态 3 / 8**.
 
-## Problem data (not included)
+## Problem data
 
-This repository is **code only**: it contains no SGF files, no manifest and no
-`problems-data.js`. `problems/` is gitignored, so the author's local puzzle set is
-not published. App code is MIT (see `LICENSE`); any puzzle set you add keeps its own
-licence — **do not commit third-party problem collections** unless you have the right
-to redistribute them.
+`problems/` is gitignored — the public code repository ships **no SGF files, no
+manifest and no `problems-data.js`**. The app build in this workspace uses
+**Go Game Guru Weekly Go Problems**: 420 problems in three collections. App code is
+MIT (see `LICENSE`); the problem data is **CC BY-NC-SA 4.0** (non-commercial,
+share-alike) — see [Licensing & privacy](#licensing--privacy) and
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+
+**Maintainer guide:** [`docs/adding-puzzle-collections.md`](docs/adding-puzzle-collections.md)
+explains how to load the Go Game Guru set, add other compatible SGF collections
+(`--add`, `--dry-run`), fix rejected files, and handle credits/licences.
+
+### Go Game Guru collections (`tools/import-ggg.mjs`)
+
+```powershell
+git clone --depth 1 https://github.com/gogameguru/go-problems.git C:\src\go-problems
+node tools/import-ggg.mjs --source C:\src\go-problems
+```
+
+- **Source:** [gogameguru/go-problems](https://github.com/gogameguru/go-problems),
+  commit `eee12b2e39d59dbe81a8b9eaa7d4f103978d9224`; authors **An Younggil (8 dan)**
+  and **David Ormerod**.
+- The importer expects the canonical 420 files (`weekly-go-problems/easy`,
+  `intermediate`, `hard` — 140 each) plus the repo `LICENSE`. It rejects anything
+  else, and replays every branch with `@sabaki/go-board` before accepting it.
+- Output: `problems/ggg-easy/001.sgf … 140.sgf`, `problems/ggg-intermediate/…`,
+  `problems/ggg-hard/…`; `problems/manifest.json` (with `meta.collections`,
+  `meta.source`, `meta.license`, `meta.credit`); `problems/problems-data.js`;
+  `problems/license/CC-BY-NC-SA-4.0.txt`; `problems/ATTRIBUTION.md`.
+- Collections and ids: **Go Game Guru · Easy** (`ggg-easy-001…140`),
+  **Go Game Guru · Intermediate** (`ggg-intermediate-001…140`),
+  **Go Game Guru · Hard** (`ggg-hard-001…140`).
+- Changes made for the app: split into three collections, renumbered
+  `ggg-<difficulty>-NNN`, and prompt comments stripped of URLs and the repeated
+  "Black to play." prefix. The SGF answer trees themselves are unchanged.
+- The old local `tom-chuji` SGFs are left on disk but are **not** referenced by
+  `problems/manifest.json` and are not copied into `dist/`.
 
 ### What the app needs
 
@@ -314,29 +359,40 @@ to redistribute them.
 text of every problem (`sgf[problem.id]`). Without this file the app shows a
 “Problem data not found” notice instead of the board.
 
-### Importing your own SGFs
+### Importing other SGFs
 
-`tools/import.mjs` scans a folder recursively and keeps a problem when:
+The full workflow — adding more collections with `--add`, dry runs, troubleshooting,
+credits and re-imports — lives in
+[`docs/adding-puzzle-collections.md`](docs/adding-puzzle-collections.md).
+In short, `tools/import.mjs` scans a folder recursively and keeps a problem when:
 
 - it is **black to play**;
 - its answer tree has at least one branch (wrong-answer refutations);
-- the main line ends in an explicit **success comment** (`恭喜`, `答对`, `佩服`, …);
+- the main line contains an explicit **success marker** (`恭喜`, `答对`, `佩服`,
+  or Go Game Guru's `Correct` / `Also correct`);
 - every move in every branch replays legally with `@sabaki/go-board` and both
   colours have setup stones.
 
 ```powershell
-node tools/import.mjs --source "D:\my-sgf\collection" --limit 100
+node tools/import.mjs --source "D:\my-sgf\collection" --set-id my-set --set-title "My set" --limit 100 --dry-run
+node tools/import.mjs --source "D:\my-sgf\collection" --set-id my-set --set-title "My set" --limit 100
 ```
 
 It writes `problems/<set-id>/NNN.sgf`, `problems/manifest.json` and
-`problems/problems-data.js`. Options:
+`problems/problems-data.js`. Without `--add` it replaces the active dataset with that
+one set; with **`--add`** it keeps the existing sets (for example the three Go Game
+Guru collections) and adds this one — using `--add` with an existing `--set-id`
+replaces just that set. `import-ggg.mjs` always replaces the dataset, so run it
+before adding other sets. Options:
 
 | Option | Default | Meaning |
 |---|---|---|
 | `--source <dir>` | *(required)* | Folder searched recursively for `*.sgf` |
-| `--limit <n>` | `100` | Stop after `n` accepted problems; fails if fewer match |
+| `--limit <n>` | `100` | Maximum accepted problems; if fewer match, all matches are imported |
 | `--set-id <id>` | `local` | Sub-folder / id prefix, e.g. `my-set` → `my-set-001` |
 | `--set-title <title>` | `My problems` | Title shown in the UI |
+| `--dry-run` | off | Scan and print counts only; writes nothing |
+| `--add` | off | Merge into the existing local dataset (same set id = replace that set) |
 
 Then `npm start` (or `npm run site` for a deployable `dist/`) and the trainer uses
 your set. The importer is opinionated about the success/failure comment convention
@@ -344,12 +400,26 @@ described in [Answer-tree judging](#answer-tree-judging-how-the-correct-move-is-
 line-only collections (no branches, no success comments) are not accepted yet. There
 is **no in-app SGF import UI** — importing is a command-line step.
 
+`--add` preserves the existing `meta` (including the Go Game Guru `credit`) and
+appends the new set to `meta.collections` when present. Your added set's own
+licence/attribution is **not** displayed automatically — update `meta.credit`,
+`THIRD_PARTY_NOTICES.md` and licence files before sharing a mixed build (the guide
+has details).
+
 ### Licensing & privacy
 
+- **Go Game Guru problem data:** © An Younggil and David Ormerod / Go Game Guru,
+  licensed [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/).
+  Non-commercial use only; credit the authors, link the licence and note changes;
+  adaptations of the problem data must stay under the same licence. The full text is
+  in [`licenses/CC-BY-NC-SA-4.0.txt`](licenses/CC-BY-NC-SA-4.0.txt) and the importer
+  copies it to `problems/license/` (shipped to `dist/problems/license/`).
+- The app shows the attribution in **Settings → Problems & credits** and the footer's
+  data-credit link. `tools/build-site.mjs` copies only the sets referenced by
+  `manifest.json` plus their licence/attribution files into `dist/`.
 - Your `problems/` folder is local-only and ignored by Git; the ignore entries also
-  cover corpus-derived screenshots and study notes.
-- `npm run site` copies whatever is in `problems/` into `dist/`; check redistribution
-  rights before publishing that build.
+  cover corpus-derived screenshots and study notes. Any other puzzle set you add
+  keeps its own licence — do not commit third-party collections unless you may.
 - No analytics, cookies, external fonts, or external scripts are loaded. Progress is
   stored in each browser's `localStorage`.
 
@@ -370,9 +440,10 @@ symmetry.js                  "4 corners, 8 variations": D4 transforms, weighted 
 version.js                   APP_NAME / APP_VERSION shown in footer & settings (kept in sync with package.json)
   board-svg.js                 SVG board renderer + pointer→grid mapping
   i18n.js                      English / 简体中文 strings
-problems/                      gitignored local puzzle data (import output; NOT in this repo)
+problems/                      gitignored local puzzle data (ggg-easy/-intermediate/-hard; NOT in this repo)
 tools/
   import.mjs                   importer: compatible SGF folder → normalized problems/ (local only)
+  import-ggg.mjs               Go Game Guru 420-problem importer → 3 collections + licence/credit metadata
   build.mjs                    esbuild CLI bundle → app.js
   build-site.mjs               copy deployable static site → dist/
   launch.mjs                   one-click launcher used by Start Tsumego.bat (reuse/free port, open browser, auto-close when last tab closes)
@@ -380,8 +451,11 @@ tools/
   e2e.mjs, shot.mjs, cdp.mjs   headless Chrome UI tests / screenshots (real clicks)
   verify-live.mjs              real-lifecycle check: Start Tsumego.bat + Chrome load → reload → close → batch exits
 tests/                         node --test suites (model, session, SRS, data, users, i18n, symmetry, selection, app-meta, serve)
+docs/adding-puzzle-collections.md  maintainer guide: importing / adding puzzle sets
 preview/                       e2e screenshots (gitignored, regenerated)
 dist/                          deployable static site (gitignored, regenerated)
+THIRD_PARTY_NOTICES.md         Go Game Guru attribution, licence and change note
+licenses/                      CC BY-NC-SA 4.0 full text for the Go Game Guru problem data
 ```
 
 Why `@sabaki/sgf` + `@sabaki/go-board`: the same SGF tree model and rules engine already
@@ -393,7 +467,7 @@ view, coordinates, markers, ghost stone). `tools/stubs/*` only stub `fs`/`jschar
 
 ```powershell
 npm test              # unit tests (node --test)
-npm run e2e           # 165 real-browser checks in headless Chrome/Edge (needs the sample data)
+npm run e2e           # 173 real-browser checks in headless Chrome/Edge (needs the sample data)
 npm run verify:live   # real Windows launcher lifecycle check (needs the sample data)
 node tools/shot.mjs preview/x.png 1440 1100   # quick screenshot
 ```
@@ -409,19 +483,21 @@ fallbacks, 20k-draw distribution), and app-version checks.
 **Data-dependent tests.** The public repo has no puzzle set, so suites that need
 `problems/problems-data.js` are **skipped automatically**: `tests/data.test.mjs`,
 the data-driven cases in `puzzle-model`, `session` and `symmetry`, and the
-problem-data request in `serve`. The sample-data suites (those using `tom-chuji-001`
+problem-data request in `serve`. The sample-data suites (those using `ggg-easy-001`
 ids) also skip. `npm run e2e` and `npm run verify:live` expect that same optional
-sample set and exit with a skip message when it is absent. With a local set
-installed, they run again.
+sample set and exit with a skip message when it is absent. The exact
+420-problem Go Game Guru checks (one in `data.test.mjs`, plus E2E counts/order)
+skip when the dataset is a different size, for example after `--add`ing another
+set. With the local Go Game Guru dataset installed, they run again.
 
 Screenshots from the last run land in `preview/` (gitignored).
 
 ## Publishing
 
 ```powershell
-node tools/import.mjs --source "<your SGF folder>" --limit 100   # produces problems/
+node tools/import-ggg.mjs --source "<go-problems checkout>"   # produces the 3 GGG collections
 npm run build
-npm run site          # → dist/  (index.html, app.js, styles.css, problems/, LICENSE, DEPLOY.md)
+npm run site          # → dist/  (index.html, app.js, styles.css, problems/, THIRD_PARTY_NOTICES.md, LICENSE, DEPLOY.md)
 ```
 
 `npm run site` refuses to build without `problems/problems-data.js`; the generated
@@ -436,18 +512,25 @@ static host. No build step or server is required there. Things to keep in mind:
   shared rankings) add a backend + auth in a later version; the per-user data model
   is already separated in `progress[userId]`. Today the export/import JSON backup is
   the portability story.
-- **Puzzle data is not part of this repo and is not MIT-licensed.** `dist/` contains
-  whatever `problems/` you built with; only publish a build if you may redistribute
-  that puzzle content.
+- **Puzzle data is not part of this repo and is not MIT-licensed.** The build above
+  contains **Go Game Guru Weekly Go Problems** under **CC BY-NC-SA 4.0**:
+  non-commercial only, credit the authors, keep adaptations under the same licence.
+  `dist/` includes the full licence (`problems/license/CC-BY-NC-SA-4.0.txt`), the
+  attribution note (`problems/ATTRIBUTION.md`, `THIRD_PARTY_NOTICES.md`) and
+  `DEPLOY.md` repeats the terms. The build script copies only manifest-referenced
+  sets, so unreferenced local sets stay private.
 - Cache busting: assets are referenced with relative URLs; after uploading a new build,
   hard-refresh or add a version query if a CDN caches aggressively.
 - No analytics, cookies or external fonts/scripts are loaded.
 
 ## Known limits / next steps
 
-- **No puzzle collection is bundled.** You must import your own compatible SGF set
-  (black to play, branching answer tree, explicit success comments) and make sure you
-  may use it. Line-only or differently commented collections are not supported yet.
+- **The public code repo ships without puzzle files.** The workspace build uses the
+  imported Go Game Guru set (420 problems, three collections); rerun
+  `tools/import-ggg.mjs` to regenerate it. Other compatible SGF sets (black to play,
+  branching answer tree, explicit success markers) can be imported with
+  `tools/import.mjs`; line-only or differently commented collections are not
+  supported yet.
 - Users are **local profiles**, not authenticated accounts: no passwords, roles, or
   server-side isolation; anyone using this browser can switch profiles.
 - No cloud sync / cross-device merge; no PWA service worker yet.
@@ -461,3 +544,7 @@ static host. No build step or server is required there. Things to keep in mind:
 SGF parsing & rules by [@sabaki/sgf](https://github.com/SabakiHQ/sgf) and
 [@sabaki/go-board](https://github.com/SabakiHQ/go-board) (MIT). Board rendering and
 trainer code are project-specific.
+
+Problem data: **Go Game Guru Weekly Go Problems** by An Younggil (8 dan) and David
+Ormerod / Go Game Guru, licensed **CC BY-NC-SA 4.0** — see
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).

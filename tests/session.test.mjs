@@ -25,7 +25,7 @@ function solveMainLine(session, { preferAlt = null } = {}) {
 }
 
 sampleTest('solving the main line reaches the recorded success comment', () => {
-  for (const id of ['tom-chuji-001', 'tom-chuji-002', 'tom-chuji-003', 'tom-chuji-050', 'tom-chuji-100']) {
+  for (const id of ['ggg-easy-001', 'ggg-easy-028', 'ggg-intermediate-001', 'ggg-intermediate-008', 'ggg-hard-104']) {
     const p = puzzleById(id)
     const s = new PuzzleSession(p)
     assert.equal(s.status, 'solving')
@@ -35,39 +35,37 @@ sampleTest('solving the main line reaches the recorded success comment', () => {
     assert.equal(s.mistakes, 0, id)
     assert.equal(s.clean, true, id)
     assert.equal(s.solvedBy, 'moves', id)
-    assert.match(s.solvedComment, /恭喜|答对|佩服/, id)
+    assert.match(s.solvedComment, /Correct/i, id)
     // no further moves accepted
     const r = s.tryMove(0, 0)
     assert.equal(r.type, 'ignored')
   }
 })
 
-sampleTest('problem 1 auto-plays the opponent replies and ends with 恭喜答对', () => {
-  const p = puzzleById('tom-chuji-001')
+sampleTest('problem 1 auto-plays the opponent reply and ends with Correct', () => {
+  const p = puzzleById('ggg-easy-001')
   const s = new PuzzleSession(p)
-  // main line: B ea, W da, B db, W fa, B fb, W ca, B dc
-  let r = s.tryMove(4, 0)
+  // main line: B rs, W rr, B ns
+  let r = s.tryMove(17, 18)
   assert.equal(r.type, 'correct')
-  assert.deepEqual(r.reply, { color: 'W', x: 3, y: 0, captures: 0 })
+  assert.deepEqual(r.reply, { color: 'W', x: 17, y: 17, captures: 0 })
   assert.equal(s.history.length, 2)
-  r = s.tryMove(3, 1)
-  assert.equal(r.type, 'correct')
-  assert.deepEqual(r.reply, { color: 'W', x: 5, y: 0, captures: 1 }) // W[fa] captures one stone
-  r = s.tryMove(5, 1)
-  assert.equal(r.type, 'correct')
-  assert.deepEqual(r.reply, { color: 'W', x: 2, y: 0, captures: 0 })
-  r = s.tryMove(3, 2)
+  r = s.tryMove(13, 18)
   assert.equal(r.type, 'solved')
   assert.equal(s.isSolved, true)
-  assert.equal(s.solvedComment, '恭喜答对！')
-  assert.equal(s.history.length, 7)
+  assert.equal(s.solvedComment, 'Correct')
+  assert.equal(s.history.length, 3)
 })
 
 sampleTest('a wrong branch enters refutation mode with the terminal comment, and retry restores everything', () => {
-  const p = puzzleById('tom-chuji-001')
+  const p = puzzleById('ggg-easy-002')
   const s = new PuzzleSession(p)
   const startBoard = s.board.signMap.map((row) => row.join(',')).join(';')
-  const wrong = p.root.children.find((c) => !p.meta.get(c).hasPositive)
+  // B rr is the wrong move whose refutation ends with an explanatory comment.
+  const wrong = p.root.children.find((c) => {
+    const m = nodeMove(c)
+    return m && m.x === 17 && m.y === 17
+  })
   assert.ok(wrong)
   const wm = nodeMove(wrong)
   const r = s.tryMove(wm.x, wm.y)
@@ -81,7 +79,7 @@ sampleTest('a wrong branch enters refutation mode with the terminal comment, and
   // board shown during refutation differs from the untouched solving position
   assert.notEqual(s.displayBoard.signMap.map((row) => row.join(';')).join(';'), startBoard)
   // further moves are ignored while refuting
-  assert.equal(s.tryMove(4, 0).type, 'ignored')
+  assert.equal(s.tryMove(17, 18).type, 'ignored')
   // retry: back to the original position, mistake count kept
   assert.equal(s.retry(), true)
   assert.equal(s.isRefuting, false)
@@ -93,11 +91,11 @@ sampleTest('a wrong branch enters refutation mode with the terminal comment, and
   // now the right answer is accepted
   solveMainLine(s)
   assert.equal(s.isSolved, true)
-  assert.deepEqual(s.tryMove(4, 0), { type: 'ignored', reason: 'solved' })
+  assert.deepEqual(s.tryMove(17, 18), { type: 'ignored', reason: 'solved' })
 })
 
 sampleTest('a move that is not in the tree is rejected without changing the board', () => {
-  const p = puzzleById('tom-chuji-002')
+  const p = puzzleById('ggg-easy-002')
   const s = new PuzzleSession(p)
   const childMoves = new Set((p.root.children || []).map((c) => nodeMove(c)).filter(Boolean).map((m) => `${m.x},${m.y}`))
   let tried = null
@@ -125,7 +123,7 @@ sampleTest('a move that is not in the tree is rejected without changing the boar
 })
 
 sampleTest('occupied points are illegal moves and do not count as mistakes', () => {
-  const p = puzzleById('tom-chuji-001')
+  const p = puzzleById('ggg-easy-001')
   const s = new PuzzleSession(p)
   const stone = p.setup[0]
   const r = s.tryMove(stone.x, stone.y)
@@ -136,27 +134,27 @@ sampleTest('occupied points are illegal moves and do not count as mistakes', () 
 })
 
 sampleTest('hint highlights the next main-line move and increments the hint counter', () => {
-  const p = puzzleById('tom-chuji-001')
+  const p = puzzleById('ggg-easy-001')
   const s = new PuzzleSession(p)
   const hint = s.hint()
-  assert.deepEqual(hint, { x: 4, y: 0 })
+  assert.deepEqual(hint, { x: 17, y: 18 })
   assert.equal(s.hintsUsed, 1)
   assert.equal(s.clean, false)
   // the hint is the move that works
   const r = s.tryMove(hint.x, hint.y)
   assert.equal(r.type, 'correct')
   const next = s.hint()
-  assert.deepEqual(next, { x: 3, y: 1 })
+  assert.deepEqual(next, { x: 13, y: 18 })
   assert.equal(s.hintsUsed, 2)
 })
 
 sampleTest('undo pops the last user decision together with the auto reply', () => {
-  const p = puzzleById('tom-chuji-001')
+  const p = puzzleById('ggg-easy-028')
   const s = new PuzzleSession(p)
   assert.equal(s.undo(), false)
-  s.tryMove(4, 0) // B ea, W da auto
+  s.tryMove(18, 17) // B sr, W rs auto
   assert.equal(s.history.length, 2)
-  s.tryMove(3, 1) // B db, W fa auto
+  s.tryMove(17, 14) // B ro, W qs auto
   assert.equal(s.history.length, 4)
   assert.equal(s.undo(), true)
   assert.equal(s.history.length, 2)
@@ -170,7 +168,7 @@ sampleTest('undo pops the last user decision together with the auto reply', () =
 })
 
 sampleTest('show answer plays the full main line and marks the session as revealed', () => {
-  const p = puzzleById('tom-chuji-001')
+  const p = puzzleById('ggg-intermediate-001')
   const s = new PuzzleSession(p)
   const r = s.reveal()
   assert.ok(r && typeof r.comment === 'string')
@@ -179,48 +177,48 @@ sampleTest('show answer plays the full main line and marks the session as reveal
   assert.equal(s.solvedBy, 'reveal')
   assert.equal(s.history.length, 7)
   assert.deepEqual(s.history.map((h) => h.move && `${h.move.color}${h.move.x},${h.move.y}`), [
-    'B4,0', 'W3,0', 'B3,1', 'W5,0', 'B5,1', 'W2,0', 'B3,2',
+    'B12,17', 'W12,16', 'B11,16', 'W11,17', 'B12,15', 'W12,18', 'B13,18',
   ])
-  assert.match(s.solvedComment, /恭喜答对/)
+  assert.match(s.solvedComment, /Correct/i)
   assert.equal(s.clean, false)
   assert.equal(s.tryMove(0, 0).type, 'ignored')
   // numbered answer overlay: 1..7 in order, with per-move captures
   assert.equal(r.moves.length, 7)
   assert.deepEqual(r.moves.map((m) => m.n), [1, 2, 3, 4, 5, 6, 7])
   assert.deepEqual(r.moves.map((m) => `${m.color}${m.x},${m.y}`), [
-    'B4,0', 'W3,0', 'B3,1', 'W5,0', 'B5,1', 'W2,0', 'B3,2',
+    'B12,17', 'W12,16', 'B11,16', 'W11,17', 'B12,15', 'W12,18', 'B13,18',
   ])
-  assert.equal(r.moves[3].captures, 1, 'move 4 (W fa) captures one stone')
+  assert.equal(r.moves[5].captures, 1, 'move 6 (W 12,18) captures one stone')
   assert.equal(r.moves.filter((m) => m.captures > 0).length, 1)
   assert.equal(r.captures, 1)
   assert.equal(s.answerCaptures, 1)
   assert.equal(s.answerMoves, r.moves)
 })
 
-sampleTest('show answer counts captures per move and in total (010: three capture moves, 6 stones)', () => {
-  const p = puzzleById('tom-chuji-010')
+sampleTest('show answer counts captures per move and in total (hard-104: three capture moves, 4 stones)', () => {
+  const p = puzzleById('ggg-hard-104')
   const s = new PuzzleSession(p)
   const r = s.reveal()
-  assert.equal(r.captures, 6)
-  assert.equal(s.answerCaptures, 6)
+  assert.equal(r.captures, 4)
+  assert.equal(s.answerCaptures, 4)
   const capMoves = r.moves.filter((m) => m.captures > 0).map((m) => [m.n, m.color, m.captures])
-  assert.deepEqual(capMoves, [[4, 'W', 1], [6, 'W', 1], [7, 'B', 4]])
-  assert.equal(r.moves.length, 7)
+  assert.deepEqual(capMoves, [[4, 'W', 1], [5, 'B', 1], [7, 'B', 2]])
+  assert.equal(r.moves.length, 9)
   assert.equal(r.moves.every((m, i) => m.n === i + 1), true)
   // no captures in a line → total 0
-  const plain = new PuzzleSession(puzzleById('tom-chuji-002'))
+  const plain = new PuzzleSession(puzzleById('ggg-easy-002'))
   const pr = plain.reveal()
   assert.equal(pr.captures, 0)
   assert.equal(pr.moves.every((m) => m.captures === 0), true)
 })
 
 sampleTest('show answer numbers the complete main line even after partial progress', () => {
-  const p = puzzleById('tom-chuji-001')
+  const p = puzzleById('ggg-intermediate-001')
   const fresh = new PuzzleSession(p)
   const r0 = fresh.reveal()
   const s = new PuzzleSession(p)
-  s.tryMove(4, 0) // user move 1 (auto reply follows)
-  s.tryMove(3, 1) // user move 2
+  s.tryMove(12, 17) // user move 1 (auto reply follows)
+  s.tryMove(11, 16) // user move 2
   assert.equal(s.history.length, 4)
   const r = s.reveal()
   assert.equal(r.moves.length, 7, 'canonical answer always starts from move 1')
@@ -234,7 +232,7 @@ sampleTest('show answer numbers the complete main line even after partial progre
 })
 
 sampleTest('reveal is unavailable while refuting or after solving; reset clears the answer overlay', () => {
-  const p = puzzleById('tom-chuji-002')
+  const p = puzzleById('ggg-easy-002')
   const s = new PuzzleSession(p)
   const wrong = p.root.children.find((c) => !p.meta.get(c).hasPositive)
   const wm = nodeMove(wrong)
@@ -249,8 +247,8 @@ sampleTest('reveal is unavailable while refuting or after solving; reset clears 
   assert.equal(s.answerCaptures, 0)
 })
 
-sampleTest('alternative correct answers are accepted by the session (001, 007, 011)', () => {
-  for (const id of ['tom-chuji-001', 'tom-chuji-007', 'tom-chuji-011']) {
+sampleTest('alternative correct answers are accepted by the session (easy 001, 028; intermediate 001)', () => {
+  for (const id of ['ggg-easy-001', 'ggg-easy-028', 'ggg-intermediate-001']) {
     const p = puzzleById(id)
     const s = new PuzzleSession(p)
     let usedAlt = false
@@ -291,5 +289,5 @@ sampleTest('refuting one move then solving another still works on every seed pro
     assert.equal(s.isSolved, true, `${p0.id} solvable after a wrong move + retry`)
     checked += 1
   }
-  assert.equal(checked, 100)
+  assert.equal(checked, 420)
 })

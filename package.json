@@ -3,7 +3,7 @@
   "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "Local-first tsumego (life & death) puzzle trainer with spaced repetition — bring your own SGF data",
+  "description": "Local-first tsumego (life & death) puzzle trainer with spaced repetition — 420 Go Game Guru problems in three collections",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -15,6 +15,7 @@
   },
   "scripts": {
     "import": "node tools/import.mjs",
+    "import:ggg": "node tools/import-ggg.mjs",
     "build": "node tools/build.mjs",
     "site": "node tools/build-site.mjs",
     "start": "node tools/serve.mjs",

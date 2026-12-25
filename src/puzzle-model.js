@@ -1,16 +1,19 @@
 // SGF -> puzzle model.
-// Interprets the answer-tree conventions of the tom 棋圣道场 collection:
-//   * root node carries AB/AW setup stones and a comment like 黑先
-//   * the first child of a node is the main (correct) line
-//   * branches are wrong answers (with refutation lines and comments such as 被吃啦)
-//   * some nodes have several correct children; every correct line ends in a
-//     leaf whose comment is a success phrase (恭喜答对 / 您答对了 / 佩服 ...)
+// Interprets the answer-tree conventions of the bundled collections:
+//   * tom 棋圣道场: root comments like 黑先; branches are wrong answers (with
+//     refutation lines and comments such as 被吃啦); every correct line ends in a
+//     success phrase (恭喜答对 / 您答对了 / 佩服 ...).
+//   * Go Game Guru Weekly Go Problems: English leaves marked "Correct" /
+//     "Also correct" / "This is also correct."; "Almost correct ..." is a
+//     near miss and must NOT be read as success.
+// In both, a success marker may sit at an internal node: the trainer finishes
+// there, and any trailing explanation below it is not part of the solution.
 // The classifier is deliberately conservative: a success marker must not also
-// contain a failure word ("失败", "重来", "再做一遍", ...).
+// contain a failure word ("失败", "重来", "Almost correct", ...).
 import sgf from '@sabaki/sgf'
 
-export const SUCCESS_RE = /恭喜|答对|佩服/
-export const FAILURE_RE = /失败|没成功|不成功|未成功|重来|再做|再想|换种|换一种|不对|不行|错了|被吃|自杀/
+export const SUCCESS_RE = /恭喜|答对|佩服|^(?:(?:this is\s+)?also\s+correct|correct)\b/i
+export const FAILURE_RE = /失败|没成功|不成功|未成功|重来|再做|再想|换种|换一种|不对|不行|错了|被吃|自杀|^almost\s+correct\b|^almost\s+got\s+it\b|have another go|^wrong\b|^incorrect\b|\bnot correct\b|try again/i
 
 export function classifyComment(comment) {
   if (!comment) return 'neutral'

@@ -108,7 +108,7 @@ dataTest('crop view follows the orientation and still contains every stone and m
 })
 
 sampleTest('transformSignMap moves every stone to its transformed point and keeps counts', () => {
-  const p = puzzleById('tom-chuji-001')
+  const p = puzzleById('ggg-easy-001')
   const base = Array.from({ length: p.size }, () => new Array(p.size).fill(0))
   for (const s of p.setup) base[s.y][s.x] = s.color === 'B' ? 1 : -1
   const baseCount = base.flat().filter((v) => v !== 0).length

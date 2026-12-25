@@ -9,8 +9,8 @@ import { launchAndConnect } from './cdp.mjs'
 // Optional sample data is not shipped with this repo; these checks are keyed to
 // the author's local set. Skip cleanly instead of failing on a fresh clone.
 const DATA_FILE = new URL('../problems/problems-data.js', import.meta.url)
-if (!fs.existsSync(DATA_FILE) || !fs.readFileSync(DATA_FILE, 'utf8').includes('tom-chuji-001')) {
-  console.log('e2e skipped: the optional local sample puzzle set (tom-chuji ids) is not installed.')
+if (!fs.existsSync(DATA_FILE) || !fs.readFileSync(DATA_FILE, 'utf8').includes('ggg-easy-001')) {
+  console.log('e2e skipped: the Go Game Guru sample set (ggg-easy ids) is not installed.')
   console.log('See README > Problem data to import a compatible SGF collection.')
   process.exit(0)
 }
@@ -61,12 +61,14 @@ try {
   }
 
   let st = await state()
-  ok(st.currentId === 'tom-chuji-001', 'starts with the first problem')
-  ok(st.stats.due === 0 && st.stats.newAvail === 10 && st.stats.unseen === 100, 'fresh start: 0 due, 10 new today, 100 unseen')
-  ok((await cdp.evaluate(`document.querySelectorAll('.stone').length`)) > 20, 'setup stones rendered')
+  ok(st.currentId === 'ggg-easy-001', 'starts with the first problem')
+  ok(st.stats.due === 0 && st.stats.newAvail === 10 && st.stats.unseen === 420, 'fresh start: 0 due, 10 new today, 420 unseen')
+  ok((await cdp.evaluate(`document.querySelectorAll('.stone').length`)) > 10, 'setup stones rendered')
   ok((await cdp.evaluate(`document.querySelector('.footer-who').textContent`)).includes('Player 1'), 'footer shows who the current user is')
   ok((await cdp.evaluate(`document.querySelector('.footer-version').textContent`)).includes('Tsumego Trainer'), 'footer shows the app name')
   ok((await cdp.evaluate(`document.querySelector('.footer-version').textContent`)).includes('v0.2.0'), 'footer shows the app version v0.2.0')
+  ok((await cdp.evaluate(`document.querySelector('.footer-credit').textContent`)).includes('Go Game Guru'), 'footer credits the Go Game Guru problem set')
+  ok((await cdp.evaluate(`document.querySelector('.footer-credit').getAttribute('href')`)) === 'https://github.com/gogameguru/go-problems', 'footer credit links to the source repository')
   await cdp.screenshot(`${SHOTS}/01-initial.png`)
 
   // ---- wrong move → refutation → retry
@@ -103,9 +105,9 @@ try {
   const before = Date.now()
   await clickAction('rate', '[data-rating="good"]')
   st = await state()
-  ok(st.currentId === 'tom-chuji-002', 'after rating, the next new problem opens')
-  ok(st.cards['tom-chuji-001'].phase === 'review' && st.cards['tom-chuji-001'].interval === 1, 'Good on a new card graduates to review (1 day)')
-  ok(st.cards['tom-chuji-001'].due - before > 23 * 3600e3, 'due date is ~1 day ahead')
+  ok(st.currentId === 'ggg-easy-002', 'after rating, the next new problem opens')
+  ok(st.cards['ggg-easy-001'].phase === 'review' && st.cards['ggg-easy-001'].interval === 1, 'Good on a new card graduates to review (1 day)')
+  ok(st.cards['ggg-easy-001'].due - before > 23 * 3600e3, 'due date is ~1 day ahead')
   ok(st.daily[Object.keys(st.daily)[0]].solved === 1 && st.daily[Object.keys(st.daily)[0]].clean === 0, 'daily stats: 1 solved, 0 clean (hint + mistake)')
 
   // ---- wrong + retry + solve + rate Easy
@@ -119,8 +121,8 @@ try {
   ok(st.solved, 'problem 2 solved after retry')
   await clickAction('rate', '[data-rating="easy"]')
   st = await state()
-  ok(st.currentId === 'tom-chuji-003', 'problem 3 opens next')
-  const c2 = st.cards['tom-chuji-002']
+  ok(st.currentId === 'ggg-easy-003', 'problem 3 opens next')
+  const c2 = st.cards['ggg-easy-002']
   ok(c2.phase === 'review' && c2.interval === 3, 'Easy on a new card graduates to review (3 days)')
 
   // ---- show answer → rate Again → learning
@@ -128,50 +130,53 @@ try {
   st = await state()
   ok(st.solved === true, 'show answer solves the problem state')
   ok(await cdp.evaluate(`!!document.querySelector('.feedback-card.fb-info')`), 'revealed feedback is styled as info')
-  ok((await cdp.evaluate(`document.querySelectorAll('.stone').length`)) > 20, 'solution stones are on the board')
+  ok((await cdp.evaluate(`document.querySelectorAll('.stone').length`)) > 10, 'solution stones are on the board')
   // numbered answer diagram + capture information
-  ok((await cdp.evaluate(`document.querySelectorAll('.answer-number').length`)) === 6, 'surviving answer stones carry move numbers (6 of 7; move 5 was captured later)')
-  ok((await cdp.evaluate(`[...document.querySelectorAll('.answer-number')].map(e => e.textContent).sort().join(',')`)) === '1,2,3,4,6,7', 'board numbers are 1,2,3,4,6,7 (no floating number on the empty captured point)')
-  ok((await cdp.evaluate(`[...document.querySelectorAll('.answer-move .answer-no')].map(e => e.textContent).join(',')`)) === '1,2,3,4,5,6,7', 'answer-order list shows 1..7 in sequence')
-  ok((await cdp.evaluate(`document.querySelectorAll('.answer-move').length`)) === 7, 'answer-order list has 7 moves')
-  ok((await cdp.evaluate(`document.querySelectorAll('.answer-cap').length`)) === 1, 'exactly one revealed move is flagged as a capture (move 6)')
-  ok((await cdp.evaluate(`document.querySelector('.answer-cap').textContent`)).includes('captures 1'), 'capture chip states how many stones were captured')
+  ok((await cdp.evaluate(`document.querySelectorAll('.answer-number').length`)) === 4, 'surviving answer stones carry move numbers (4 of 5; move 3 was captured later)')
+  ok((await cdp.evaluate(`[...document.querySelectorAll('.answer-number')].map(e => e.textContent).sort().join(',')`)) === '1,2,4,5', 'board numbers are 1,2,4,5 (no floating number on the empty captured point)')
+  ok((await cdp.evaluate(`[...document.querySelectorAll('.answer-move .answer-no')].map(e => e.textContent).join(',')`)) === '1,2,3,4,5', 'answer-order list shows 1..5 in sequence')
+  ok((await cdp.evaluate(`document.querySelectorAll('.answer-move').length`)) === 5, 'answer-order list has 5 moves')
+  ok((await cdp.evaluate(`document.querySelectorAll('.answer-cap').length`)) === 1, 'exactly one revealed move is flagged as a capture (move 4)')
+  ok((await cdp.evaluate(`document.querySelector('.answer-cap').textContent`)).includes('captures 2'), 'capture chip states how many stones were captured')
   ok((await cdp.evaluate(`document.querySelectorAll('.capture-badge').length`)) === 1, 'a +N capture badge is drawn on the board')
-  ok((await cdp.evaluate(`document.querySelector('.capture-badge text').textContent`)) === '+1', 'capture badge shows +1')
-  ok((await cdp.evaluate(`document.querySelector('.answer-total').textContent`)).includes('Stones captured: 1'), 'answer card shows the capture total')
+  ok((await cdp.evaluate(`document.querySelector('.capture-badge text').textContent`)) === '+2', 'capture badge shows +2')
+  ok((await cdp.evaluate(`document.querySelector('.answer-total').textContent`)).includes('Stones captured: 2'), 'answer card shows the capture total')
   ok((await cdp.evaluate(`document.querySelectorAll('.last-dot').length`)) === 0, 'last-move dot is replaced by move numbers')
   await cdp.screenshot(`${SHOTS}/05-revealed.png`)
   await clickAction('rate', '[data-rating="again"]')
   st = await state()
-  const c3 = st.cards['tom-chuji-003']
+  const c3 = st.cards['ggg-easy-003']
   ok(c3.phase === 'learning' && c3.interval === 0 && c3.due - Date.now() <= 61000, 'Again puts the card into learning, due in ~1 minute')
-  ok(st.currentId === 'tom-chuji-004', 'next new card opens after rating Again')
+  ok(st.currentId === 'ggg-easy-004', 'next new card opens after rating Again')
 
-  // ---- undo test (before solving 004) + hint click through keyboard
+  // ---- library modal: three collections, grouped
+  await cdp.clickSelector('.topbar [data-action="open-deck"]')
+  await sleep(250)
+  st = await state()
+  ok(st.modal === 'deck', 'library modal opens')
+  ok((await cdp.evaluate(`document.querySelectorAll('.deck-cell').length`)) === 420, 'library lists exactly 420 problems')
+  ok((await cdp.evaluate(`document.querySelectorAll('.deck-set').length`)) === 3, 'library groups the problems into three collections')
+  ok((await cdp.evaluate(`[...document.querySelectorAll('.deck-set .deck-set-title')].map(e => e.textContent.trim()).join('|')`)) === 'Go Game Guru · Easy|Go Game Guru · Intermediate|Go Game Guru · Hard', 'collections are Easy, Intermediate and Hard')
+  ok((await cdp.evaluate(`[...document.querySelectorAll('.deck-set')].map(s => s.querySelectorAll('.deck-cell').length).join(',')`)) === '140,140,140', 'each collection lists 140 problems')
+  ok((await cdp.evaluate(`document.querySelectorAll('.deck-cell.st-scheduled').length`)) === 2, 'two scheduled cells (1d + 3d) coloured')
+  ok((await cdp.evaluate(`document.querySelectorAll('.deck-cell.st-learning').length`)) === 1, 'one learning cell coloured')
+  await cdp.screenshot(`${SHOTS}/06-deck.png`)
+  // pick a multi-move problem for the undo check
+  await cdp.clickSelector('.deck-cell[data-id="ggg-easy-028"]')
+  await sleep(200)
+  st = await state()
+  ok(st.currentId === 'ggg-easy-028' && st.modal === null, 'clicking a cell starts that problem and closes the modal')
+
+  // ---- undo test (easy-028 has several user moves)
   let a = await next()
   await clickPoint(a)
   st = await state()
-  const afterFirst = st.historyLength
-  ok(afterFirst >= 1, 'first correct move accepted')
+  ok(st.historyLength >= 1 && !st.solved, 'first correct move accepted (problem has more moves)')
   // keyboard 'u' → undo
   await cdp.key('u', 'KeyU')
   await sleep(150)
   st = await state()
   ok(st.historyLength === 0 && st.solved === false, 'keyboard U undoes back to the start')
-
-  // ---- library modal
-  await cdp.clickSelector('.topbar [data-action="open-deck"]')
-  await sleep(200)
-  st = await state()
-  ok(st.modal === 'deck', 'library modal opens')
-  ok((await cdp.evaluate(`document.querySelectorAll('.deck-cell').length`)) === 100, 'library lists exactly 100 problems')
-  ok((await cdp.evaluate(`document.querySelectorAll('.deck-cell.st-scheduled').length`)) === 2, 'two scheduled cells (1d + 3d) coloured')
-  ok((await cdp.evaluate(`document.querySelectorAll('.deck-cell.st-learning').length`)) === 1, 'one learning cell coloured')
-  await cdp.screenshot(`${SHOTS}/06-deck.png`)
-  await cdp.clickSelector('.deck-cell[data-id="tom-chuji-010"]')
-  await sleep(200)
-  st = await state()
-  ok(st.currentId === 'tom-chuji-010' && st.modal === null, 'clicking a cell starts that problem and closes the modal')
 
   // ---- settings modal: new per day, language, view
   await cdp.clickSelector('.topbar [data-action="open-settings"]')
@@ -185,6 +190,8 @@ try {
   ok(st.settings.newPerDay === 20, 'newPerDay setting persists in state')
   ok(st.modal === 'settings', 'settings modal stays open after changing a setting')
   ok((await cdp.evaluate(`document.querySelector('.modal-version').textContent`)).includes('v0.2.0'), 'settings modal shows the app version')
+  ok((await cdp.evaluate(`document.querySelector('.settings-modal').textContent`)).includes('An Younggil'), 'settings credits the Go Game Guru authors')
+  ok(await cdp.evaluate(`!!document.querySelector('.settings-modal a[href="https://creativecommons.org/licenses/by-nc-sa/4.0/"]')`), 'settings links to the CC BY-NC-SA 4.0 licence')
   ok((await cdp.evaluate(`document.querySelector('select[data-setting="pickMode"]').value`)) === 'sequence', 'next-problem setting defaults to bank order')
   await cdp.evaluate(`(() => { const el = document.querySelector('select[data-setting="pickMode"]'); el.value = 'random'; el.dispatchEvent(new Event('change', { bubbles: true })) })()`)
   await sleep(150)
@@ -200,7 +207,7 @@ try {
   await sleep(150)
   const fullWidth = await cdp.evaluate(`document.querySelector('svg.goban-svg') ? document.querySelector('svg.goban-svg').getAttribute('viewBox') : ''`)
   ok(fullWidth !== cropWidth && fullWidth.startsWith('0 0 '), 'full-board view changes the board geometry')
-  ok((await cdp.evaluate(`document.querySelectorAll('.stone').length`)) > 20, 'stones still render in full-board view')
+  ok((await cdp.evaluate(`document.querySelectorAll('.stone').length`)) > 10, 'stones still render in full-board view')
   await cdp.screenshot(`${SHOTS}/08-fullboard.png`)
   // back to crop
   await cdp.evaluate(`(() => { const el = document.querySelector('select[data-setting="view"]'); el.value = 'crop'; el.dispatchEvent(new Event('change', { bubbles: true })) })()`)
@@ -230,7 +237,7 @@ try {
   ok(await cdp.waitFor(`!!window.__tsumego && !!document.querySelector('svg.goban-svg')`, 15000), 'reload boots the app')
   st = await state()
   ok(Object.keys(st.cards).length === 3, 'reload keeps 3 rated cards in storage')
-  ok(st.currentId === 'tom-chuji-004', 'reload resumes at the next unseen problem')
+  ok(st.currentId === 'ggg-easy-004', 'reload resumes at the next unseen problem')
   ok(st.settings.newPerDay === 20, 'settings survive reload')
   ok(st.daily[Object.keys(st.daily)[0]].solved === 3, 'daily solved count survives reload')
 
@@ -241,7 +248,7 @@ try {
   await cdp.clickSelector('[data-action="reset"]')
   await sleep(300)
   st = await state()
-  ok(Object.keys(st.cards).length === 0 && st.currentId === 'tom-chuji-001', 'reset clears progress and restarts at problem 1')
+  ok(Object.keys(st.cards).length === 0 && st.currentId === 'ggg-easy-001', 'reset clears progress and restarts at problem 1')
   ok(st.settings.newPerDay === 20, 'reset keeps the per-user new-per-day preference')
 
   // ---- done screen: today's new allowance is used up, nothing due
@@ -271,7 +278,7 @@ try {
   await cdp.evaluate(`(() => { const el = document.querySelector('select[data-setting="newPerDay"]'); el.value = '20'; el.dispatchEvent(new Event('change', { bubbles: true })) })()`)
   await sleep(250)
   st = await state()
-  ok(st.finished === false && st.currentId === 'tom-chuji-011', 'raising the daily new count on the done screen starts the next unseen problem')
+  ok(st.finished === false && st.currentId === 'ggg-easy-011', 'raising the daily new count on the done screen starts the next unseen problem')
 
   // reset again, then exercise export & import
   await cdp.evaluate(`window.confirm = () => true`)
@@ -292,7 +299,7 @@ try {
     app: 'tsumego-trainer', version: 1,
     store: {
       version: 1,
-      cards: { 'tom-chuji-005': { phase: 'review', due: Date.now() + 86400000, interval: 1, ease: 2.5, reps: 1, lapses: 0, introducedOn: '2026-01-01', lastRating: 'good', lastReviewedAt: Date.now() } },
+      cards: { 'ggg-easy-005': { phase: 'review', due: Date.now() + 86400000, interval: 1, ease: 2.5, reps: 1, lapses: 0, introducedOn: '2026-01-01', lastRating: 'good', lastReviewedAt: Date.now() } },
       daily: {}, settings: { newPerDay: 15, language: 'en', view: 'crop' },
     },
   }
@@ -306,9 +313,9 @@ try {
   })()`)
   await sleep(400)
   st = await state()
-  ok(Object.keys(st.cards).length === 1 && st.cards['tom-chuji-005'].phase === 'review', 'import replaces progress with the backup card')
+  ok(Object.keys(st.cards).length === 1 && st.cards['ggg-easy-005'].phase === 'review', 'import replaces progress with the backup card')
   ok(st.settings.newPerDay === 15, 'import restores settings from the backup')
-  ok(st.currentId === 'tom-chuji-001' && st.modal === null, 'after import the queue restarts at the first unseen problem')
+  ok(st.currentId === 'ggg-easy-001' && st.modal === null, 'after import the queue restarts at the first unseen problem')
   ok(st.users.length === 1 && st.users[0].name === 'Player 1', 'a legacy v1 backup is migrated into a single user')
   // reset for clean screenshots
   await cdp.clickSelector('.topbar [data-action="open-settings"]')
@@ -353,7 +360,7 @@ try {
   await sleep(300)
   st = await state()
   ok(st.users.length === 2 && st.activeUserName === 'Alice' && st.modal === null, 'adding a user switches to them and closes the modal')
-  ok(Object.keys(st.cards).length === 0 && st.stats.unseen === 100, 'new user has empty, independent progress')
+  ok(Object.keys(st.cards).length === 0 && st.stats.unseen === 420, 'new user has empty, independent progress')
   ok((await cdp.evaluate(`document.querySelector('.footer-who').textContent`)).includes('Alice'), 'footer updates to the newly active user')
   const aliceId = st.activeUserId
 
@@ -373,11 +380,11 @@ try {
   await solveCurrent()
   await clickAction('rate', '[data-rating="good"]')
   st = await state()
-  ok(st.activeUserName === 'Alice' && st.cards['tom-chuji-001'].phase === 'review', 'Alice solved problem 1')
+  ok(st.activeUserName === 'Alice' && st.cards['ggg-easy-001'].phase === 'review', 'Alice solved problem 1')
   ok(st.performance.attempts === 1 && st.performance.clean === 1 && st.performance.cleanRate === 1, 'Alice performance: one clean attempt')
-  ok(st.history.length === 1 && st.history[0].problemId === 'tom-chuji-001' && st.history[0].clean === true, 'history record stored for Alice')
+  ok(st.history.length === 1 && st.history[0].problemId === 'ggg-easy-001' && st.history[0].clean === true, 'history record stored for Alice')
   ok(typeof st.history[0].elapsedMs === 'number' && st.history[0].elapsedMs >= 0, 'solve time recorded')
-  ok(st.cards['tom-chuji-001'].attempts === 1 && st.cards['tom-chuji-001'].cleanCount === 1, 'per-problem performance counters updated')
+  ok(st.cards['ggg-easy-001'].attempts === 1 && st.cards['ggg-easy-001'].cleanCount === 1, 'per-problem performance counters updated')
 
   // Alice #2: one wrong move → retry → solve → rate Hard
   w = await wrong()
@@ -479,17 +486,17 @@ try {
   await sleep(200)
   await cdp.clickSelector('.topbar [data-action="open-deck"]')
   await sleep(200)
-  await cdp.clickSelector('.deck-cell[data-id="tom-chuji-001"]')
+  await cdp.clickSelector('.deck-cell[data-id="ggg-easy-001"]')
   await sleep(200)
   st = await state()
-  ok(st.currentId === 'tom-chuji-001' && st.form >= 0 && st.form < 8, 'a random form (0..7) is assigned to each presented problem')
+  ok(st.currentId === 'ggg-easy-001' && st.form >= 0 && st.form < 8, 'a random form (0..7) is assigned to each presented problem')
   ok((await cdp.evaluate(`document.querySelector('.problem-card').textContent.replace(/\\s+/g, ' ')`)).includes(`${st.form + 1} / 8`), 'the info panel shows the active form')
   const seenForms = []
   for (let f = 0; f < 8; f += 1) {
     await cdp.evaluate(`window.__tsumego.forceForm(${f})`)
     await sleep(70)
     st = await state()
-    ok(st.form === f && st.formNumber === f + 1 && st.currentId === 'tom-chuji-001', `form ${f + 1} is active`)
+    ok(st.form === f && st.formNumber === f + 1 && st.currentId === 'ggg-easy-001', `form ${f + 1} is active`)
     ok((await cdp.evaluate(`document.querySelector('.problem-card').textContent.replace(/\\s+/g, ' ')`)).includes(`${f + 1} / 8`), `info panel shows Form ${f + 1} / 8`)
     seenForms.push(st.form)
     if (f === 1) await cdp.screenshot(`${SHOTS}/16-form2-rotated.png`)
@@ -510,9 +517,9 @@ try {
   await clickAction('show-solution')
   st = await state()
   ok(st.solved === true && st.form === 4, 'show answer works in a reflected orientation')
-  ok((await cdp.evaluate(`document.querySelectorAll('.answer-number').length`)) === 6, 'answer numbers (surviving stones) are still drawn in a reflected orientation')
-  ok((await cdp.evaluate(`document.querySelectorAll('.capture-badge').length`)) === 1, 'capture badge is still drawn in a reflected orientation')
-  ok((await cdp.evaluate(`document.querySelector('.answer-cap').textContent`)).includes('captures 1'), 'capture info is unchanged in a reflected orientation')
+  ok((await cdp.evaluate(`document.querySelectorAll('.answer-number').length`)) === 3, 'answer numbers (surviving stones) are still drawn in a reflected orientation')
+  ok((await cdp.evaluate(`document.querySelectorAll('.capture-badge').length`)) === 0, 'no capture badge where the line has no captures (reflected)')
+  ok((await cdp.evaluate(`document.querySelectorAll('.answer-cap').length`)) === 0, 'no capture chip where the line has no captures (reflected)')
   await cdp.screenshot(`${SHOTS}/17-reflected-answer.png`)
 
   // ---- random next-problem mode: functional check of both pools
@@ -536,7 +543,7 @@ try {
   await cdp.evaluate(`(() => {
     const st = JSON.parse(localStorage.getItem('tsumego.v2'))
     const p = st.progress[st.activeUserId]
-    p.cards['tom-chuji-090'] = { phase: 'review', due: Date.now() + 86400000, interval: 3, ease: 2.5, reps: 3, lapses: 0, introducedOn: '2026-12-01', lastRating: 'good', lastReviewedAt: Date.now(), attempts: 3, cleanCount: 0, mistakesTotal: 5 }
+    p.cards['ggg-easy-090'] = { phase: 'review', due: Date.now() + 86400000, interval: 3, ease: 2.5, reps: 3, lapses: 0, introducedOn: '2026-12-01', lastRating: 'good', lastReviewedAt: Date.now(), attempts: 3, cleanCount: 0, mistakesTotal: 5 }
     localStorage.setItem('tsumego.v2', JSON.stringify(st))
   })()`)
   const addScript = await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: 'Math.random = () => 0.9;' })
@@ -544,7 +551,7 @@ try {
   ok(await cdp.waitFor(`!!window.__tsumego && !!document.querySelector('svg.goban-svg')`, 15000), 'reload in random mode boots')
   st = await state()
   ok(st.prefs.pickMode === 'random', 'random mode setting survives reload')
-  ok(st.currentId === 'tom-chuji-090', 'random mode (25% branch): the injected mistake-heavy card is chosen from the review pool')
+  ok(st.currentId === 'ggg-easy-090', 'random mode (25% branch): the injected mistake-heavy card is chosen from the review pool')
   await cdp.screenshot(`${SHOTS}/18-random-mode.png`)
   await cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: addScript.identifier })
 
@@ -556,6 +563,7 @@ try {
     await cdp.navigate(`${base}dist/`)
     ok(await cdp.waitFor(`!!window.__tsumego && !!document.querySelector('svg.goban-svg')`, 15000), 'dist/ static build boots on its own')
     ok(!!(await cdp.evaluate(`window.__tsumego.getState().activeUserId`)), 'dist/ build shares the origin storage and has an active user')
+    ok((await cdp.evaluate(`window.TSUMEGO_DATA.problems.length`)) === 420, 'dist/ ships the 420-problem Go Game Guru set')
   }
   if (exc.length) console.log(exc.map((e) => e.params.exceptionDetails.exception?.description || e.params.exceptionDetails.text).join('\n'))
 
