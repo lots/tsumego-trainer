@@ -1,0 +1,12 @@
+node_modules/
+dist/
+preview/
+*.log
+.DS_Store
+
+# Local puzzle collection and corpus-derived study material.
+# These stay on this machine and are intentionally NOT part of the public repo.
+problems/
+docs/screenshots/
+docs/tsumego-assessment.md
+tools/assessment/
