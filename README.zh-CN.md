@@ -131,7 +131,7 @@ docs/screenshots/                      文档截图（gitignored）
 
 ```powershell
 npm test              # 96 项：题模/会话/SRS/用户/导入核心/互通格式/编辑器等（数据相关在无题谱时自动跳过）
-npm run e2e           # 257 项真实浏览器检查（Chrome/Edge headless；需要本地示例数据）
+npm run e2e           # 258 项真实浏览器检查（Chrome/Edge headless；需要本地示例数据）
 npm run verify:live   # Windows 启动器生命周期检查
 npm run build         # src/ → app.js
 npm run site          # → dist/ 可部署静态站点

@@ -2707,12 +2707,12 @@
     for (let i = 0; i < cols; i += 1) {
       const gx = x0 + i;
       const edge = gx === 0 || gx === size - 1;
-      parts.push(`<line x1="${cx(gx)}" y1="${cy(y0)}" x2="${cx(gx)}" y2="${cy(y0 + rows - 1)}" stroke="#32230f" stroke-width="${edge ? 2.4 : 1.15}" stroke-opacity="${edge ? 0.9 : 0.8}" stroke-linecap="round"/>`);
+      parts.push(`<line x1="${cx(gx)}" y1="${cy(y0)}" x2="${cx(gx)}" y2="${cy(y0 + rows - 1)}" stroke="#32230f" stroke-width="${edge ? 3 : 1.15}" stroke-opacity="${edge ? 0.9 : 0.8}" stroke-linecap="round"/>`);
     }
     for (let j = 0; j < rows; j += 1) {
       const gy = y0 + j;
       const edge = gy === 0 || gy === size - 1;
-      parts.push(`<line x1="${cx(x0)}" y1="${cy(gy)}" x2="${cx(x0 + cols - 1)}" y2="${cy(gy)}" stroke="#32230f" stroke-width="${edge ? 2.4 : 1.15}" stroke-opacity="${edge ? 0.9 : 0.8}" stroke-linecap="round"/>`);
+      parts.push(`<line x1="${cx(x0)}" y1="${cy(gy)}" x2="${cx(x0 + cols - 1)}" y2="${cy(gy)}" stroke="#32230f" stroke-width="${edge ? 3 : 1.15}" stroke-opacity="${edge ? 0.9 : 0.8}" stroke-linecap="round"/>`);
     }
     const stars = starPoints(size);
     for (const sx of stars) {

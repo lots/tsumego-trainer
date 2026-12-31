@@ -659,7 +659,7 @@ view, coordinates, markers, ghost stone). `tools/stubs/*` only stub `fs`/`jschar
 
 ```powershell
 npm test              # unit tests (node --test)
-npm run e2e           # 257 real-browser checks in headless Chrome/Edge (needs the sample data)
+npm run e2e           # 258 real-browser checks in headless Chrome/Edge (needs the sample data)
 npm run verify:live   # real Windows launcher lifecycle check (needs the sample data)
 node tools/shot.mjs preview/x.png 1440 1100   # quick screenshot
 ```
@@ -686,7 +686,7 @@ solving an imported converted puzzle, **selecting a problem adopting its collect
 the persisted training scope** (after rating, the next problem stays in the imported
 collection), and removing an imported collection (only imported rows have a Remove
 button; its problems and saved progress are cleared, the scope falls back to All, and
-the removal survives a reload). It also exercises the **Theme** setting: Light default, Medium and Dark applied immediately and saved, colour checks, and switching back to Light.
+the removal survives a reload). It also exercises the **Theme** setting: Light default, Medium and Dark applied immediately and saved, colour checks, and switching back to Light; and that the goban border lines are thicker than inner grid lines.
 
 **Data-dependent tests.** The public repo has no puzzle set, so suites that need
 `problems/problems-data.js` are **skipped automatically**: `tests/data.test.mjs`,

@@ -64,6 +64,7 @@ try {
   ok(st.currentId === 'ggg-easy-001', 'starts with the first problem')
   ok(st.stats.due === 0 && st.stats.newAvail === 10 && st.stats.unseen === 420, 'fresh start: 0 due, 10 new today, 420 unseen')
   ok((await cdp.evaluate(`document.querySelectorAll('.stone').length`)) > 10, 'setup stones rendered')
+  ok(await cdp.evaluate(`(() => { const ws = Array.from(document.querySelectorAll('svg.goban-svg line')).map((l) => Number(l.getAttribute('stroke-width'))); return Math.max(...ws) === 3 && Math.min(...ws) === 1.15 } )()`), 'goban outer border lines are slightly thicker than inner grid lines (3 vs 1.15)')
   ok((await cdp.evaluate(`document.querySelector('.footer-who').textContent`)).includes('Player 1'), 'footer shows who the current user is')
   ok((await cdp.evaluate(`document.querySelector('.footer-version').textContent`)).includes('Tsumego Trainer'), 'footer shows the app name')
   ok((await cdp.evaluate(`document.querySelector('.footer-version').textContent`)).includes('v0.3.0'), 'footer shows the app version v0.3.0')
