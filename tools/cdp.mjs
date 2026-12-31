@@ -77,6 +77,9 @@ export async function launchAndConnect({ url, width = 1440, height = 1100, port 
   await send('Page.enable')
   await send('Runtime.enable')
   await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
+  // Headless clicks measure a selector and click its centre ~60 ms later; a
+  // running modal animation can move the button out from under the pointer.
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
 
   const api = {
     proc,
@@ -121,8 +124,9 @@ export async function launchAndConnect({ url, width = 1440, height = 1100, port 
       await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1 })
     },
     async clickSelector(selector) {
-      const p = await api.evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 } })()`)
+      const p = await api.evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; el.scrollIntoView({ block: 'center', inline: 'center' }); const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 } })()`)
       if (!p) throw new Error(`selector not found: ${selector}`)
+      await sleep(60)
       await api.click(p.x, p.y)
     },
     async key(key, code, modifiers = 0) {

@@ -60,9 +60,15 @@
   结论是通过，无 FF[4] 违规（FF[4]、GM[1]、SZ[19]、CA[UTF-8] 等齐全）。
 - 这是对**本地数据**的审计；公开仓库不包含题谱，所以该文件不是公开数据的一部分；新题库导入后建议重新跑解析/合法性测试。
 
+## 互动驳着、棋盘报告与可选 KataGo（v0.3.5；详见 [README.zh-CN.md](../README.zh-CN.md)）
+
+- **互动驳着**：走入记录的错误分支后，玩家继续走自己一方，对手按记录自动应手，走到变化末尾才计错并显示 ✗ 与“再试一次”；驳着中隐藏提示/看答案并禁用撤销。
+- **棋盘报告**：题目页右下角只读卡片显示裁剪大小、攻击/防守方推断及依据、实时黑白子数、只由初始摆子生成的裁剪 SGF（含带符号 KM）和最新 GTP 控制台文字；不随落子更新 SGF。
+- **可选 KataGo**：**设置 → KataGo 引擎**（默认关闭）；仅本地 `npm start`/启动器提供桥接，走出 SGF 变化树的合法着法由 KataGo 续弈（裁剪棋盘、GTP）；支持停一手/认输、`final_score`、死子移除与结果卡；引擎对局不计入 SRS/解题卡；静态托管没有引擎端点。
+
 ## 其它
 
 - 导入题集的 `Unknown` 占位：额外变化存于 `problem.unresolvedVariations`（`outcome:'unknown'` + 着法序列 + 可选注释），
   题目加 `variation-outcome-unknown`；题面完全缺失才用 `Unknown` + `goal-unknown`。它们目前只是给未来变化编辑器的占位，**不参与判题**。
-- 测试：`npm test`（96 项 Node 测试）与 `npm run e2e`（257 项真实 Chrome/Edge 检查；需要本地 420 题数据）。
+- 测试：`npm test`（116 项 Node 测试）与 `npm run e2e`（285 项真实 Chrome/Edge 检查；需要本地 420 题数据）。
 - 完整功能、截图、测试覆盖与发布步骤见 [README.md](../README.md)（英文）和 [README.zh-CN.md](../README.zh-CN.md)（中文）。

@@ -24,7 +24,18 @@ export const USER_NAME_MAX = 24
 export const NEW_OPTIONS = [5, 10, 15, 20, 30, 50, 0]
 export const USER_COLORS = ['#1f6f5c', '#a87427', '#2f5f8f', '#8a4b7a', '#b0503a', '#3f7d6a', '#5d5b94', '#7c5c34']
 export const DEFAULT_PREFS = Object.freeze({ newPerDay: 10, pickMode: 'sequence', collection: 'all' })
-export const DEFAULT_GLOBAL_SETTINGS = Object.freeze({ language: 'auto', view: 'crop', theme: 'light' })
+// Device-local KataGo paths. Override them in Settings on another machine.
+export const DEFAULT_ENGINE_SETTINGS = Object.freeze({
+  enabled: false,
+  path: 'C:/katago/katago_v1.19_cuda/katago.exe',
+  model: 'C:/katago/weights/kata1-tf3-b11c768-s12652M-d6659M.bin.gz',
+  config: 'C:/katago/katago_v1.19_cuda/default_gtp.cfg',
+  maxVisits: 100,
+})
+export const DEFAULT_GLOBAL_SETTINGS = Object.freeze({ language: 'auto', view: 'crop', theme: 'light', engine: DEFAULT_ENGINE_SETTINGS })
+export function defaultGlobalSettings() {
+  return { language: 'auto', view: 'crop', theme: 'light', engine: { ...DEFAULT_ENGINE_SETTINGS } }
+}
 const RATINGS = ['again', 'hard', 'good', 'easy']
 const MAX_HISTORY = 500
 
@@ -123,7 +134,7 @@ export function defaultStore(navLang = 'en', now = Date.now()) {
   const store = {
     version: STORE_VERSION, createdAt: now, activeUserId: null,
     users: [], progress: {},
-    settings: { ...DEFAULT_GLOBAL_SETTINGS },
+    settings: defaultGlobalSettings(),
   }
   const u = { id: makeUserId(store), name: defaultUserName(navLang), createdAt: now, color: userColor(0) }
   store.users.push(u)
@@ -225,10 +236,20 @@ function sanitizeProgress(p) {
 
 function sanitizeGlobalSettings(gs) {
   const s = isObj(gs) ? gs : {}
+  const e = isObj(s.engine) ? s.engine : {}
+  const path = (value, fallback) => typeof value === 'string' ? value.trim().slice(0, 2048) : fallback
+  const visits = Math.trunc(Number(e.maxVisits))
   return {
     language: ['auto', 'zh', 'en'].includes(s.language) ? s.language : 'auto',
     view: ['crop', 'full'].includes(s.view) ? s.view : 'crop',
     theme: ['light', 'medium', 'dark'].includes(s.theme) ? s.theme : 'light',
+    engine: {
+      enabled: e.enabled === true,
+      path: path(e.path, DEFAULT_ENGINE_SETTINGS.path),
+      model: path(e.model, DEFAULT_ENGINE_SETTINGS.model),
+      config: path(e.config, DEFAULT_ENGINE_SETTINGS.config),
+      maxVisits: Number.isFinite(visits) && visits >= 1 && visits <= 100000 ? visits : DEFAULT_ENGINE_SETTINGS.maxVisits,
+    },
   }
 }
 
@@ -428,6 +449,39 @@ export function performanceSummary(progress, now = Date.now()) {
     firstAt: st.firstAt || null,
     lastAt: st.lastAt || null,
   }
+}
+
+/**
+ * Leaderboard rows for every local profile.
+ * Ranked by distinct problems solved in the current bank (cards with a rating /
+ * rep and a known problem id), then by clean rate, current streak, attempts and
+ * finally profile creation order. Unknown/removed problem ids never count.
+ */
+export function buildLeaderboard(store, problems, now = Date.now()) {
+  const users = Array.isArray(store && store.users) ? store.users : []
+  const known = new Set((Array.isArray(problems) ? problems : []).map((p) => p && p.id).filter(Boolean))
+  const rows = users.map((u, index) => {
+    const progress = (store.progress && store.progress[u.id]) || emptyProgress()
+    const perf = performanceSummary(progress, now)
+    let solved = 0
+    for (const [id, card] of Object.entries(progress.cards || {})) {
+      if (!card || !known.has(id)) continue
+      if (num(card.reps) > 0 || num(card.attempts) > 0) solved += 1
+    }
+    return {
+      userId: u.id, name: u.name, color: u.color, index,
+      rank: 0, solved,
+      attempts: perf.attempts, clean: perf.clean, cleanRate: perf.cleanRate,
+      streak: perf.streak, daysActive: perf.daysActive,
+    }
+  })
+  rows.sort((a, b) => (b.solved - a.solved)
+    || ((b.cleanRate ?? -1) - (a.cleanRate ?? -1))
+    || (b.streak - a.streak)
+    || (b.attempts - a.attempts)
+    || (a.index - b.index))
+  rows.forEach((row, i) => { row.rank = i + 1 })
+  return rows.map(({ index, ...row }) => row)
 }
 
 // ------------------------------------------------------------------ backup / restore

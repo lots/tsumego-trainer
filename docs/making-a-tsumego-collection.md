@@ -1,6 +1,6 @@
 # How to make your own tsumego collection
 
-A practical guide for Tsumego Trainer · last checked against v0.3.0
+A practical guide for Tsumego Trainer · last checked against v0.3.5
 
 This guide takes you from a folder of SGF files to a playable, shareable collection.
 The short version is: **make valid SGF puzzles → import them → check them → (optionally)

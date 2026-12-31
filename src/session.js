@@ -18,6 +18,15 @@ function playRecorded(board, move) {
   return board.makeMove(move.color === 'B' ? 1 : -1, [move.x, move.y], REPLAY_OPTS)
 }
 
+/** The colour of a pass node (`B[]` / `W[]`), or null for a comment-only node. */
+function nodePassColor(node) {
+  const d = (node && node.data) || {}
+  for (const color of ['B', 'W']) {
+    if (Object.prototype.hasOwnProperty.call(d, color) && d[color][0] === '') return color
+  }
+  return null
+}
+
 /** Number of opponent stones removed by the move that turned `before` into `after`. */
 function countCaptures(before, after, moverSign) {
   let n = 0
@@ -45,7 +54,7 @@ export class PuzzleSession {
     this.node = this.puzzle.root
     this.history = [] // [{ node, byUser, move }]
     this.turn = this.puzzle.toPlay
-    this.mode = 'solving' // 'solving' | 'refuting'
+    this.mode = 'solving' // 'solving' | 'wrong-line' | 'refuting'
     this.status = 'solving' // 'solving' | 'solved'
     this.mistakes = 0
     this.hintsUsed = 0
@@ -53,13 +62,19 @@ export class PuzzleSession {
     this.solvedBy = null // 'moves' | 'reveal'
     this.solvedComment = ''
     this.refutation = null // { board, moves, comment, wrong }
+    this.wrongLine = null // { snapshot } while following a recorded refutation line
     this.lastWrongGuess = null // { x, y, color } transient
     this.answerMoves = [] // numbered answer line after "show answer": [{n,color,x,y,captures}]
     this.answerCaptures = 0 // total captured stones in the shown answer line
+    this.engineActive = false // true once the user left the SGF tree and KataGo took over
+    this.engineResult = null // { winner:'user'|'engine'|'draw', reason, score?, winnerColor?, margin? }
+    this.gtpLog = '' // latest GTP command/response transcript for the board report console
   }
 
   get isSolved() { return this.status === 'solved' }
   get isRefuting() { return this.mode === 'refuting' }
+  get isWrongLine() { return this.mode === 'wrong-line' }
+  get engineGameOver() { return !!this.engineResult }
   get displayBoard() { return this.mode === 'refuting' && this.refutation ? this.refutation.board : this.board }
   get clean() { return this.mistakes === 0 && this.hintsUsed === 0 && !this.revealed }
 
@@ -69,7 +84,7 @@ export class PuzzleSession {
       return m ? { ...m } : null
     }
     for (let i = this.history.length - 1; i >= 0; i -= 1) {
-      if (this.history[i].move) return { ...this.history[i].move }
+      if (this.history[i].move && !this.history[i].move.pass) return { ...this.history[i].move }
     }
     return null
   }
@@ -84,6 +99,12 @@ export class PuzzleSession {
       this.board = after
       this.turn = m.color === 'B' ? 'W' : 'B'
       applied = { ...m, captures }
+    } else {
+      const passColor = nodePassColor(child)
+      if (passColor) {
+        this.turn = passColor === 'B' ? 'W' : 'B'
+        applied = { color: passColor, pass: true, captures: 0 }
+      }
     }
     this.node = child
     this.history.push({ node: child, byUser: !!byUser, move: applied })
@@ -138,6 +159,7 @@ export class PuzzleSession {
   tryMove(x, y) {
     if (this.status === 'solved') return { type: 'ignored', reason: 'solved' }
     if (this.mode === 'refuting') return { type: 'ignored', reason: 'refuting' }
+    if (this.engineActive) return { type: 'ignored', reason: 'engine-active' }
     if (this.turn !== this.puzzle.toPlay) return { type: 'ignored', reason: 'not-your-turn' }
     if (!this.board.has([x, y])) return { type: 'ignored', reason: 'out-of-board' }
 
@@ -147,6 +169,23 @@ export class PuzzleSession {
       this.board.makeMove(sign, [x, y], USER_MOVE_OPTS)
     } catch (e) {
       return { type: 'illegal', reason: e.message }
+    }
+
+    if (this.mode === 'wrong-line') {
+      const node = this.node
+      const match = (node.children || []).find((child) => {
+        const m = nodeMove(child)
+        return m && m.x === x && m.y === y && m.color === color
+      })
+      if (!match) {
+        this.mistakes += 1
+        this.lastWrongGuess = { x, y, color }
+        return { type: 'wrong', reason: 'off-tree' }
+      }
+      this.lastWrongGuess = null
+      this._applyNode(match, true)
+      const reply = this._autoReply()
+      return this._afterWrongLineMove(reply)
     }
 
     const node = this.node
@@ -162,10 +201,16 @@ export class PuzzleSession {
     }
 
     if (!isCorrectChild(this.puzzle, node, match)) {
-      this.mistakes += 1
-      this.lastWrongGuess = { x, y, color }
-      this._startRefutation(match)
-      return { type: 'wrong', reason: 'refuted' }
+      this.lastWrongGuess = null
+      // Enter the recorded refutation line. The user plays their own moves;
+      // only the opponent's replies are auto-played. The mistake is reported
+      // with an X when the line reaches its terminal position.
+      const snapshot = this.takeTurnSnapshot()
+      this.mode = 'wrong-line'
+      this.wrongLine = { snapshot }
+      this._applyNode(match, true)
+      const reply = this._autoReply()
+      return this._afterWrongLineMove(reply)
     }
 
     this.lastWrongGuess = null
@@ -176,6 +221,225 @@ export class PuzzleSession {
     const reply = this._autoReply()
     if (this._checkSolved()) return { type: 'solved', reply, comment: this.solvedComment, lastMove: this.lastMove() }
     return { type: 'correct', reply, lastMove: this.lastMove() }
+  }
+
+  /**
+   * Check a would-be user move without changing mistakes, history or feedback.
+   * The UI uses this to decide whether a move leaves the SGF tree and should be
+   * handed over to KataGo. Once engineActive is true every move is off-tree.
+   */
+  probeUserMove(x, y) {
+    if (this.status === 'solved') return { ok: false, type: 'ignored', reason: 'solved' }
+    if (this.mode === 'refuting') return { ok: false, type: 'ignored', reason: 'refuting' }
+    if (this.engineResult) return { ok: false, type: 'ignored', reason: 'game-over' }
+    if (this.engineActive) {
+      if (this.turn !== this.puzzle.toPlay) return { ok: false, type: 'ignored', reason: 'not-your-turn' }
+      if (!this.board.has([x, y])) return { ok: false, type: 'ignored', reason: 'out-of-board' }
+      try { this.board.makeMove(this.turn === 'B' ? 1 : -1, [x, y], USER_MOVE_OPTS) } catch (e) {
+        return { ok: false, type: 'illegal', reason: e.message }
+      }
+      return { ok: true, color: this.turn, x, y, match: null, inTree: false, correct: false, engineActive: true }
+    }
+    if (this.turn !== this.puzzle.toPlay) return { ok: false, type: 'ignored', reason: 'not-your-turn' }
+    if (!this.board.has([x, y])) return { ok: false, type: 'ignored', reason: 'out-of-board' }
+    const color = this.turn
+    try { this.board.makeMove(color === 'B' ? 1 : -1, [x, y], USER_MOVE_OPTS) } catch (e) {
+      return { ok: false, type: 'illegal', reason: e.message }
+    }
+    const node = this.node
+    const match = (node.children || []).find((child) => {
+      const m = nodeMove(child)
+      return m && m.x === x && m.y === y && m.color === color
+    }) || null
+    return { ok: true, color, x, y, match, inTree: !!match, correct: match ? isCorrectChild(this.puzzle, node, match) : false, engineActive: false }
+  }
+
+  /**
+   * Lightweight snapshot for the async engine request: the user move is shown
+   * immediately, and rolled back only if KataGo cannot answer.
+   */
+  takeTurnSnapshot() {
+    return {
+      board: this.board,
+      history: this.history.slice(),
+      node: this.node,
+      turn: this.turn,
+      engineActive: this.engineActive,
+      engineResult: this.engineResult,
+      mode: this.mode,
+      refutation: this.refutation,
+      wrongLine: this.wrongLine,
+      lastWrongGuess: this.lastWrongGuess,
+    }
+  }
+
+  restoreTurnSnapshot(snapshot) {
+    if (!snapshot) return
+    this.board = snapshot.board
+    this.history = snapshot.history.slice()
+    this.node = snapshot.node
+    this.turn = snapshot.turn
+    this.engineActive = snapshot.engineActive
+    this.engineResult = snapshot.engineResult
+    this.mode = snapshot.mode
+    this.refutation = snapshot.refutation
+    this.wrongLine = snapshot.wrongLine
+    this.lastWrongGuess = snapshot.lastWrongGuess
+  }
+
+  /** Apply the user's off-line move immediately (before KataGo replies). */
+  applyEngineUserMove(x, y) {
+    if (this.engineResult) return { ok: false, reason: 'game-over' }
+    const probe = this.probeUserMove(x, y)
+    if (!probe.ok) return { ok: false, reason: probe.reason || probe.type }
+    const before = this.board
+    let after
+    let captures = 0
+    try {
+      after = before.makeMove(probe.color === 'B' ? 1 : -1, [x, y], USER_MOVE_OPTS)
+      captures = countCaptures(before, after, probe.color === 'B' ? 1 : -1)
+    } catch (e) {
+      return { ok: false, reason: e.message }
+    }
+    this.board = after
+    this.history.push({ node: null, byUser: true, move: { color: probe.color, x, y, captures } })
+    this.turn = probe.color === 'B' ? 'W' : 'B'
+    this.engineActive = true
+    this.mode = 'solving'
+    this.refutation = null
+    this.wrongLine = null
+    this.lastWrongGuess = null
+    return { ok: true, color: probe.color, x, y, captures }
+  }
+
+  /** Apply KataGo's reply (or pass) after applyEngineUserMove. */
+  applyEngineReply(engine) {
+    if (!engine || !['B', 'W'].includes(engine.color)) return { ok: false, reason: 'missing-move' }
+    if (!this.engineActive) return { ok: false, reason: 'not-engine-game' }
+    if (this.engineResult) return { ok: false, reason: 'game-over' }
+    if (this.turn !== engine.color) return { ok: false, reason: 'not-engine-turn' }
+    const pass = !!engine.pass
+    const before = this.board
+    let after = before
+    let captures = 0
+    if (!pass) {
+      try {
+        after = before.makeMove(engine.color === 'B' ? 1 : -1, [engine.x, engine.y], REPLAY_OPTS)
+        captures = countCaptures(before, after, engine.color === 'B' ? 1 : -1)
+      } catch (e) {
+        return { ok: false, reason: e.message, phase: 'engine' }
+      }
+    }
+    this.board = after
+    this.history.push({
+      node: null, byUser: false,
+      move: pass ? { color: engine.color, pass: true, captures: 0 } : { color: engine.color, x: engine.x, y: engine.y, captures },
+    })
+    this.turn = engine.color === 'B' ? 'W' : 'B'
+    this.lastWrongGuess = null
+    return { ok: true, captures, pass }
+  }
+
+  /** User pass at the end of an engine game (no board change). */
+  applyEngineUserPass() {
+    if (!this.engineActive) return { ok: false, reason: 'not-engine-game' }
+    if (this.engineResult) return { ok: false, reason: 'game-over' }
+    if (this.turn !== this.puzzle.toPlay) return { ok: false, reason: 'not-your-turn' }
+    const color = this.turn
+    this.history.push({ node: null, byUser: true, move: { color, pass: true, captures: 0 } })
+    this.turn = color === 'B' ? 'W' : 'B'
+    this.lastWrongGuess = null
+    return { ok: true, color, pass: true }
+  }
+
+  /** Number of consecutive pass moves at the end of the current history. */
+  consecutivePasses() {
+    let n = 0
+    for (let i = this.history.length - 1; i >= 0; i -= 1) {
+      const m = this.history[i].move
+      if (!m) continue
+      if (m.pass) n += 1
+      else break
+    }
+    return n
+  }
+
+  recordEngineResult(result) {
+    if (!result || !['user', 'engine', 'draw'].includes(result.winner)) return { ok: false, reason: 'invalid-result' }
+    if (!this.engineActive) return { ok: false, reason: 'not-engine-game' }
+    if (this.engineResult) return { ok: false, reason: 'game-over' }
+    this.engineResult = { ...result }
+    this.lastWrongGuess = null
+    return { ok: true }
+  }
+
+  /** Remove engine-confirmed dead stones from the locked final board (display/scoring cleanup). */
+  removeDeadStones(points) {
+    if (!this.engineResult || !Array.isArray(points)) return 0
+    let board = this.board
+    let removed = 0
+    for (const p of points) {
+      if (!p || !Number.isInteger(p.x) || !Number.isInteger(p.y)) continue
+      if (!board.has([p.x, p.y]) || board.get([p.x, p.y]) === 0) continue
+      board = board.set([p.x, p.y], 0)
+      removed += 1
+    }
+    this.board = board
+    if (removed) this.engineResult.deadRemoved = (this.engineResult.deadRemoved || 0) + removed
+    return removed
+  }
+
+  /**
+   * Commit one user move plus KataGo's reply (or pass) atomically. Kept as a
+   * convenience for tests; the interactive flow applies the user move first so
+   * the board shows it while KataGo is thinking, and calls applyEngineReply later.
+   */
+  applyEngineExchange({ user, engine } = {}) {
+    if (!user || !engine) return { ok: false, reason: 'missing-move' }
+    if (this.status === 'solved' || this.mode === 'refuting') return { ok: false, reason: 'not-solving' }
+    if (this.turn !== this.puzzle.toPlay || user.color !== this.puzzle.toPlay) return { ok: false, reason: 'not-your-turn' }
+    if (engine.color !== (user.color === 'B' ? 'W' : 'B')) return { ok: false, reason: 'wrong-engine-colour' }
+    const snapshot = this.takeTurnSnapshot()
+    const userResult = this.applyEngineUserMove(user.x, user.y)
+    if (!userResult.ok) { this.restoreTurnSnapshot(snapshot); return { ok: false, reason: userResult.reason } }
+    const reply = this.applyEngineReply(engine)
+    if (!reply.ok) {
+      this.restoreTurnSnapshot(snapshot)
+      return { ok: false, reason: reply.reason, phase: 'engine' }
+    }
+    return { ok: true, userCaptures: userResult.captures, engineCaptures: reply.captures, pass: reply.pass }
+  }
+
+  /** Continue an interactive refutation line after a user move + auto reply. */
+  _afterWrongLineMove(reply) {
+    if (!(this.node.children || []).length) return this._finishWrongLine()
+    return { type: 'wrong-line', reply, lastMove: this.lastMove() }
+  }
+
+  /** The recorded refutation has reached its terminal position: report the X now. */
+  _finishWrongLine() {
+    const wl = this.wrongLine
+    if (!wl) return { type: 'wrong', reason: 'refuted', comment: '' }
+    const base = wl.snapshot.history.length
+    const moves = []
+    let comment = ''
+    for (let i = base; i < this.history.length; i += 1) {
+      const h = this.history[i]
+      if (h.move) moves.push({ ...h.move })
+      const c = h.node ? nodeComment(h.node) : ''
+      if (c) comment = c
+    }
+    this.refutation = {
+      board: this.board,
+      moves,
+      comment,
+      wrong: moves.length ? { x: moves[0].x, y: moves[0].y, color: moves[0].color } : null,
+      snapshot: wl.snapshot,
+    }
+    this.mistakes += 1
+    this.mode = 'refuting'
+    this.wrongLine = null
+    return { type: 'wrong', reason: 'refuted', comment, lastMove: this.lastMove() }
   }
 
   _startRefutation(wrongChild) {
@@ -219,14 +483,18 @@ export class PuzzleSession {
   retry() {
     this.lastWrongGuess = null
     if (this.mode !== 'refuting') return false
+    if (this.refutation && this.refutation.snapshot) this.restoreTurnSnapshot(this.refutation.snapshot)
     this.mode = 'solving'
     this.refutation = null
+    this.wrongLine = null
+    this.lastWrongGuess = null
     return true
   }
 
   /** Undo back to the previous user decision (pops opponent reply + user move). */
   undo() {
     if (this.status !== 'solving' || this.mode !== 'solving') return false
+    if (this.engineResult) return false
     if (!this.history.length) return false
     let removedUser = false
     while (this.history.length) {
@@ -241,21 +509,24 @@ export class PuzzleSession {
     let board = this.rootBoard
     let node = this.puzzle.root
     let turn = this.puzzle.toPlay
+    let engineActive = false
     for (const h of this.history) {
       if (h.move) {
-        board = playRecorded(board, h.move)
+        if (!h.move.pass) board = playRecorded(board, h.move)
         turn = h.move.color === 'B' ? 'W' : 'B'
       }
-      node = h.node
+      if (h.node) node = h.node
+      else engineActive = true
     }
     this.board = board
     this.node = node
     this.turn = turn
+    this.engineActive = engineActive
   }
 
   /** Highlight the next expected correct move. Returns {x,y} or null. */
   hint() {
-    if (this.status !== 'solving' || this.mode !== 'solving') return null
+    if (this.status !== 'solving' || this.mode !== 'solving' || this.engineActive) return null
     const child = firstCorrectChild(this.puzzle, this.node)
     if (!child) return null
     const m = nodeMove(child)
@@ -271,7 +542,7 @@ export class PuzzleSession {
    * correct moves, so the answer diagram always has a complete move order.
    */
   reveal() {
-    if (this.status !== 'solving' || this.mode !== 'solving') return null
+    if (this.status !== 'solving' || this.mode !== 'solving' || this.engineActive) return null
     this.board = this.rootBoard
     this.node = this.puzzle.root
     this.turn = this.puzzle.toPlay
@@ -285,7 +556,7 @@ export class PuzzleSession {
       const m = nodeMove(child)
       const byUser = !!m && m.color === this.puzzle.toPlay
       const applied = this._applyNode(child, byUser)
-      if (applied) {
+      if (applied && !applied.pass) {
         this.answerMoves.push({
           n: this.answerMoves.length + 1,
           color: applied.color, x: applied.x, y: applied.y,

@@ -42,6 +42,18 @@ try {
     await cdp.click(c.x, c.y)
     await sleep(120)
   }
+  async function followRefutation() {
+    let guard = 0
+    for (;;) {
+      const st = await state()
+      if (!st.wrongLine) return st
+      const a = await cdp.evaluate(`window.__tsumego.refutationAnswer()`)
+      assert.ok(a, 'there is a next user move on the refutation line')
+      await clickPoint({ x: a.x, y: a.y })
+      guard += 1
+      assert.ok(guard < 80, 'refutation-line loop terminates')
+    }
+  }
   async function solveCurrent() {
     let guard = 0
     for (;;) {
@@ -64,10 +76,55 @@ try {
   ok(st.currentId === 'ggg-easy-001', 'starts with the first problem')
   ok(st.stats.due === 0 && st.stats.newAvail === 10 && st.stats.unseen === 420, 'fresh start: 0 due, 10 new today, 420 unseen')
   ok((await cdp.evaluate(`document.querySelectorAll('.stone').length`)) > 10, 'setup stones rendered')
+  ok(await cdp.evaluate(`(() => { const el = document.querySelector('.board-report'); if (!el) return false; const cs = getComputedStyle(el); return cs.position === 'fixed' && cs.right !== 'auto' && cs.bottom !== 'auto' })()`), 'a board report card is fixed in the lower-right corner')
+  ok(await cdp.evaluate(`document.querySelectorAll('.board-report-row').length === 1 && !document.querySelector('[data-report="board-size"]') && !document.querySelector('[data-report="view-size"]')`), 'board report shows only one size row')
+  ok(await cdp.evaluate(`(() => { const lines = Array.from(document.querySelectorAll('svg.goban-svg line')); const cols = lines.filter((l) => l.getAttribute('x1') === l.getAttribute('x2')).length; const rows = lines.filter((l) => l.getAttribute('y1') === l.getAttribute('y2')).length; return document.querySelector('[data-report="crop-size"]').textContent === cols + ' × ' + rows })()`), 'board report cropped board size matches the rendered crop')
+  ok(await cdp.evaluate(`(() => { const svg = document.querySelector('svg.goban-svg'); const b = svg.querySelectorAll('.stone.b').length; const w = svg.querySelectorAll('.stone.w').length; return Number(document.querySelector('[data-report="black"]').textContent) === b && Number(document.querySelector('[data-report="white"]').textContent) === w })()`), 'board report black/white stone counts match the board')
+  ok(await cdp.evaluate(`document.querySelector('[data-report="attacker"]')?.textContent === 'Black' && document.querySelector('[data-report="defender"]')?.textContent === 'White'`), 'board report shows inferred attacker and defender')
+  ok((await cdp.evaluate(`document.querySelector('[data-report="role-basis"]').textContent`)).toLowerCase().includes('setup'), 'roles are marked as inferred from the setup when no task text is present')
+  ok(await cdp.evaluate(`(() => { const el = document.querySelector('[data-report="sgf"]'); return !!el && el.tagName === 'TEXTAREA' && el.readOnly && el.value.startsWith('(;FF[4]GM[1]CA[UTF-8]SZ[') && el.value.endsWith(')') })()`), 'board report contains a read-only SGF textbox for the cropped view')
+  ok(await cdp.evaluate(`(() => { const g = document.querySelector('[data-report="gtp"]'); const s = document.querySelector('[data-report="sgf"]'); if (!g || !s) return false; return g.tagName === 'TEXTAREA' && g.readOnly && g.value === '' && g.getBoundingClientRect().top >= s.getBoundingClientRect().bottom - 1 })()`), 'board report has a read-only GTP console textbox below the SGF box')
+  ok(await cdp.evaluate(`(() => {
+    const sgf = document.querySelector('[data-report="sgf"]').value
+    const at = sgf.indexOf('SZ[')
+    const end = sgf.indexOf(']', at)
+    if (at < 0 || end < 0) return false
+    const parts = sgf.slice(at + 3, end).split(':').map(Number)
+    const cols = parts[0]
+    const rows = parts[1] || parts[0]
+    const coords = (prop) => {
+      const p = sgf.indexOf(prop + '[')
+      if (p < 0) return []
+      let i = p + prop.length
+      const list = []
+      while (sgf[i] === '[') { list.push(sgf.slice(i + 1, i + 3)); i += 4 }
+      return list
+    }
+    const ab = coords('AB')
+    const aw = coords('AW')
+    const dims = document.querySelector('[data-report="crop-size"]').textContent.split(' × ').map(Number)
+    const black = Number(document.querySelector('[data-report="black"]').textContent)
+    const white = Number(document.querySelector('[data-report="white"]').textContent)
+    const inside = (list) => list.every((xy) => xy.charCodeAt(0) - 97 < cols && xy.charCodeAt(1) - 97 < rows)
+    return cols === dims[0] && rows === dims[1] && ab.length === black && aw.length === white && inside(ab) && inside(aw)
+  })()`), 'SGF uses the cropped board size and contains exactly the visible stones')
+  ok(await cdp.evaluate(`(() => {
+    const sgf = document.querySelector('[data-report="sgf"]').value
+    const at = sgf.indexOf('KM[')
+    const end = sgf.indexOf(']', at)
+    if (at < 0 || end < 0) return false
+    const komi = Number(sgf.slice(at + 3, end))
+    const dims = document.querySelector('[data-report="crop-size"]').textContent.split(' × ').map(Number)
+    const area = dims[0] * dims[1]
+    const defender = document.querySelector('[data-report="defender"]').textContent
+    const sign = defender === 'Black' ? -1 : 1
+    return komi === sign * Math.ceil(area / 2 + 0.5)
+  })()`), 'SGF komi follows the formula and is given to the defender (attacker pays)')
+  const initialSgf = await cdp.evaluate(`document.querySelector('[data-report="sgf"]').value`)
   ok(await cdp.evaluate(`(() => { const ws = Array.from(document.querySelectorAll('svg.goban-svg line')).map((l) => Number(l.getAttribute('stroke-width'))); return Math.max(...ws) === 3 && Math.min(...ws) === 1.15 } )()`), 'goban outer border lines are slightly thicker than inner grid lines (3 vs 1.15)')
   ok((await cdp.evaluate(`document.querySelector('.footer-who').textContent`)).includes('Player 1'), 'footer shows who the current user is')
   ok((await cdp.evaluate(`document.querySelector('.footer-version').textContent`)).includes('Tsumego Trainer'), 'footer shows the app name')
-  ok((await cdp.evaluate(`document.querySelector('.footer-version').textContent`)).includes('v0.3.0'), 'footer shows the app version v0.3.0')
+  ok((await cdp.evaluate(`document.querySelector('.footer-version').textContent`)).includes('v0.3.5'), 'footer shows the app version v0.3.5')
   ok((await cdp.evaluate(`document.querySelector('.footer-credit').textContent`)).includes('Go Game Guru'), 'footer credits the Go Game Guru problem set')
   ok((await cdp.evaluate(`document.querySelector('.footer-credit').getAttribute('href')`)) === 'https://github.com/gogameguru/go-problems', 'footer credit links to the source repository')
   // ---- bilingual main-page toggle (same segmented style as the Local/Full switch)
@@ -91,18 +148,21 @@ try {
   ok((await cdp.evaluate(`document.querySelector('.turn-chip').textContent`)).includes('Black to play'), 'board UI is English again')
   await cdp.screenshot(`${SHOTS}/01-initial.png`)
 
-  // ---- wrong move → refutation → retry
+  // ---- wrong move → interactive refutation line → X at the end → retry
   let w = await wrong()
   ok(w && typeof w.x === 'number', 'a wrong candidate move exists at the root')
   await clickPoint(w)
   st = await state()
-  ok(st.refuting === true && st.mistakes === 1, 'wrong move enters refutation mode and counts a mistake')
-  ok(await cdp.evaluate(`!!document.querySelector('.feedback-card.fb-bad')`), 'wrong feedback card is shown')
-  ok(await cdp.evaluate(`!!document.querySelector('[data-action="retry"]')`), 'retry button appears during refutation')
+  ok(st.wrongLine === true && st.refuting === false && st.mistakes === 0 && st.historyLength > 0, 'wrong branch starts an interactive refutation line')
+  ok(await cdp.evaluate(`!document.querySelector('.feedback-card.fb-bad') && !document.querySelector('[data-action="retry"]')`), 'no X feedback or retry panel while the refutation line continues')
+  await followRefutation()
+  st = await state()
+  ok(st.refuting === true && st.wrongLine === false && st.mistakes === 1, 'the refutation line ends in the wrong state after the user plays their moves')
+  ok(await cdp.evaluate(`!!document.querySelector('.feedback-card.fb-bad') && !!document.querySelector('[data-action="retry"]')`), 'X feedback and retry appear only at the end')
   await cdp.screenshot(`${SHOTS}/02-refuted.png`)
   await clickAction('retry')
   st = await state()
-  ok(st.refuting === false && st.mistakes === 1 && st.historyLength === 0, 'retry restores the position; mistake stays counted')
+  ok(st.refuting === false && st.wrongLine === false && st.mistakes === 1 && st.historyLength === 0, 'retry restores the position; the mistake stays counted')
   ok(await cdp.evaluate(`!document.querySelector('.feedback-card.fb-bad')`), 'feedback returns to neutral after retry')
 
   // ---- hint
@@ -125,6 +185,7 @@ try {
   const steps = await solveCurrent()
   st = await state()
   ok(st.solved === true && st.mistakes === 1, `solved problem 1 in ${steps} own moves (after 1 mistake)`)
+  ok((await cdp.evaluate(`document.querySelector('[data-report="sgf"]').value`)) === initialSgf, 'the SGF textbox stays at the initial position after moves')
   ok(await cdp.evaluate(`!!document.querySelector('.rating-grid')`), 'rating panel appears after solving')
   ok(await cdp.evaluate(`document.querySelector('.feedback-card').classList.contains('fb-ok')`), 'success feedback card shown')
   ok((await cdp.evaluate(`document.querySelectorAll('.answer-number').length`)) === 0, 'no answer-order overlay when solved normally (without Show answer)')
@@ -139,15 +200,16 @@ try {
   ok(st.cards['ggg-easy-001'].due - before > 23 * 3600e3, 'due date is ~1 day ahead')
   ok(st.daily[Object.keys(st.daily)[0]].solved === 1 && st.daily[Object.keys(st.daily)[0]].clean === 0, 'daily stats: 1 solved, 0 clean (hint + mistake)')
 
-  // ---- wrong + retry + solve + rate Easy
+  // ---- wrong branch + solve + rate Easy
   w = await wrong()
   await clickPoint(w)
+  await followRefutation()
   st = await state()
-  ok(st.refuting && st.mistakes === 1, 'problem 2: wrong move refuted')
+  ok(st.refuting === true && st.mistakes === 1, 'problem 2: the refutation line ends wrong')
   await clickAction('retry')
   await solveCurrent()
   st = await state()
-  ok(st.solved, 'problem 2 solved after retry')
+  ok(st.solved, 'problem 2 solved after a wrong branch')
   await clickAction('rate', '[data-rating="easy"]')
   st = await state()
   ok(st.currentId === 'ggg-easy-003', 'problem 3 opens next')
@@ -226,6 +288,8 @@ try {
   st = await state()
   ok(st.currentId === 'ggg-easy-028' && st.modal === null, 'clicking a cell starts that problem and closes the modal')
   ok(st.prefs.collection === 'ggg-easy', 'picking a Library problem adopts its collection as the training collection')
+  ok(await cdp.evaluate(`document.querySelector('[data-report="attacker"]')?.textContent === 'Black' && document.querySelector('[data-report="defender"]')?.textContent === 'White'`), 'the task prompt sets the inferred attacker and defender')
+  ok((await cdp.evaluate(`document.querySelector('[data-report="role-basis"]').textContent`)).toLowerCase().includes('task'), 'task text is preferred as the role cue when present')
 
   // ---- undo test (easy-028 has several user moves)
   let a = await next()
@@ -249,11 +313,19 @@ try {
   st = await state()
   ok(st.settings.newPerDay === 20, 'newPerDay setting persists in state')
   ok(st.modal === 'settings', 'settings modal stays open after changing a setting')
-  ok((await cdp.evaluate(`document.querySelector('.modal-version').textContent`)).includes('v0.3.0'), 'settings modal shows the app version')
+  ok((await cdp.evaluate(`document.querySelector('.modal-version').textContent`)).includes('v0.3.5'), 'settings modal shows the app version')
   ok((await cdp.evaluate(`document.querySelector('.settings-modal').textContent`)).includes('An Younggil'), 'settings credits the Go Game Guru authors')
   ok(await cdp.evaluate(`!!document.querySelector('.settings-modal a[href="https://creativecommons.org/licenses/by-nc-sa/4.0/"]')`), 'settings links to the CC BY-NC-SA 4.0 licence')
   ok((await cdp.evaluate(`document.querySelector('select[data-setting="pickMode"]').value`)) === 'sequence', 'next-problem setting defaults to bank order')
   ok((await cdp.evaluate(`document.querySelector('select[data-setting="collection"]').value`)) === 'ggg-easy', 'settings exposes the training collection adopted from the picked problem')
+  ok(await cdp.evaluate(`!!document.querySelector('#set-engine-on') && !document.querySelector('#set-engine-on').checked`), 'KataGo is off by default in Settings')
+  ok(await cdp.evaluate(`!!document.querySelector('[data-engine-field="path"]') && !!document.querySelector('[data-engine-field="model"]') && !!document.querySelector('[data-engine-field="config"]') && !!document.querySelector('[data-engine-field="maxVisits"]') && !!document.querySelector('[data-engine-status]')`), 'Settings exposes KataGo executable, model, GTP config, visits and status')
+  await cdp.evaluate(`document.querySelector('#set-engine-on').click()`)
+  await sleep(120)
+  ok(await cdp.evaluate(`!!document.querySelector('.engine-on-badge') && document.querySelector('#set-engine-on')?.checked === true`), 'turning KataGo on shows an on-screen indicator')
+  await cdp.evaluate(`document.querySelector('#set-engine-on').click()`)
+  await sleep(120)
+  ok(await cdp.evaluate(`!document.querySelector('.engine-on-badge') && document.querySelector('#set-engine-on')?.checked === false`), 'turning KataGo off hides the indicator')
   await cdp.evaluate(`(() => { const el = document.querySelector('select[data-setting="pickMode"]'); el.value = 'random'; el.dispatchEvent(new Event('change', { bubbles: true })) })()`)
   await sleep(150)
   st = await state()
@@ -468,9 +540,10 @@ try {
   ok(typeof st.history[0].elapsedMs === 'number' && st.history[0].elapsedMs >= 0, 'solve time recorded')
   ok(st.cards['ggg-easy-001'].attempts === 1 && st.cards['ggg-easy-001'].cleanCount === 1, 'per-problem performance counters updated')
 
-  // Alice #2: one wrong move → retry → solve → rate Hard
+  // Alice #2: one wrong branch → solve → rate Hard
   w = await wrong()
   await clickPoint(w)
+  await followRefutation()
   await clickAction('retry')
   await solveCurrent()
   await clickAction('rate', '[data-rating="hard"]')
@@ -501,6 +574,23 @@ try {
   st = await state()
   ok(st.activeUserName === 'Player 1' && Object.keys(st.cards).length === 0 && st.performance.attempts === 0, 'switching users shows that user’s own (empty) progress')
   ok(st.users.find((u) => u.id === aliceId).name === 'Alice', 'the other user remains listed')
+
+  // leaderboard: every local user, ranked across the whole bank
+  ok(!!(await cdp.evaluate(`!!document.querySelector('.topbar [data-action="open-leaderboard"]')`)), 'the top bar has a Leaderboard button')
+  await cdp.clickSelector('.topbar [data-action="open-leaderboard"]')
+  await sleep(200)
+  st = await state()
+  ok(st.modal === 'leaderboard', 'Leaderboard opens from the top bar')
+  ok(st.leaderboard.length === 2 && st.leaderboard[0].name === 'Alice' && st.leaderboard[0].rank === 1 && st.leaderboard[0].solved === 2 && st.leaderboard[0].attempts === 2 && st.leaderboard[0].cleanRate === 0.5, 'leaderboard ranks Alice first (2 solved, 2 attempts, 50% clean)')
+  ok(st.leaderboard[1].name === 'Player 1' && st.leaderboard[1].rank === 2 && st.leaderboard[1].solved === 0 && st.leaderboard[1].cleanRate === null, 'leaderboard lists the empty current user second')
+  ok((await cdp.evaluate(`Array.from(document.querySelectorAll('.leaderboard-row')).map((r) => r.dataset.rank + ':' + r.querySelector('.leaderboard-name').textContent).join('|')`)) === '1:Alice|2:Player 1', 'leaderboard rows are rendered in rank order')
+  ok((await cdp.evaluate(`document.querySelector('.leaderboard-row[data-rank="1"] .leaderboard-solved').textContent.trim()`)) === '2', 'leaderboard shows the distinct solved count')
+  ok(await cdp.evaluate(`document.querySelector('.leaderboard-row.is-you')?.dataset.userId === ${JSON.stringify(uid1)} && document.querySelector('.leaderboard-row.is-you .you-badge')?.textContent === 'Current'`), 'the active user is highlighted as current in the table')
+  ok((await cdp.evaluate(`document.querySelector('.leaderboard-note').textContent`)).includes('distinct problems solved'), 'leaderboard explains its ranking rule')
+  await cdp.screenshot(`${SHOTS}/15b-leaderboard.png`)
+  await cdp.key('Escape', 'Escape')
+  await sleep(150)
+  ok((await state()).modal === null, 'Escape closes the leaderboard')
 
   // rename a non-active user: Alice → Alicia (inline edit)
   await cdp.clickSelector('.user-chip')
@@ -756,7 +846,7 @@ try {
   ok(await cdp.evaluate(`Array.from(document.querySelectorAll('.collection-row-wrap')).some((r) => r.querySelector('.collection-row[data-set="my-test-set"]') && !!r.querySelector('.collection-remove'))`), 'the Library shows a Remove button for the imported collection')
   ok(await cdp.evaluate(`Array.from(document.querySelectorAll('.collection-row[data-set^="ggg-"]')).every((r) => !r.parentElement.querySelector('.collection-remove'))`), 'built-in collections have no Remove button')
   await cdp.clickSelector('.collection-row-wrap .collection-remove[data-set="my-test-set"]')
-  await sleep(400)
+  await cdp.waitFor(`(() => { const s = window.__tsumego.getState(); return s.totalProblems === 420 && s.importedCollections.length === 0 })()`, 8000)
   st = await state()
   ok(st.totalProblems === 420 && st.importedCollections.length === 0, 'removing the imported collection deletes its 3 problems from the bank')
   ok(st.currentId === null && st.finished === true, 'the removed collection\'s active problem is cleared')

@@ -2,9 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   defaultStore, addUser, renameUser, deleteUser, setActiveUser, validateUserName,
-  emptyProgress, recordAttempt, performanceSummary, normalizeStore, migrateV1, parseBackup,
+  emptyProgress, recordAttempt, performanceSummary, buildLeaderboard, normalizeStore, migrateV1, parseBackup,
   makeBackup, loadStore, saveStore, pruneUnknownProblems,
-  STORAGE_KEY, LEGACY_STORAGE_KEY, USER_NAME_MAX, NEW_OPTIONS,
+  STORAGE_KEY, LEGACY_STORAGE_KEY, USER_NAME_MAX, NEW_OPTIONS, DEFAULT_ENGINE_SETTINGS,
 } from '../src/users.js'
 import { dayKey } from '../src/srs.js'
 
@@ -28,7 +28,7 @@ test('defaultStore: one local user with independent empty progress', () => {
   assert.equal(s.users[0].name, 'Player 1')
   assert.equal(s.activeUserId, s.users[0].id)
   assert.match(s.users[0].id, /^u-/)
-  assert.deepEqual(s.settings, { language: 'auto', view: 'crop', theme: 'light' })
+  assert.deepEqual(s.settings, { language: 'auto', view: 'crop', theme: 'light', engine: { ...DEFAULT_ENGINE_SETTINGS } })
   assert.equal(normalizeStore({ version: 2, users: [{ id: 'u1', name: 'A' }] }, 'en').settings.theme, 'light')
   assert.equal(normalizeStore({ version: 2, users: [{ id: 'u1', name: 'A' }], settings: { theme: 'dark' } }, 'en').settings.theme, 'dark')
   assert.equal(normalizeStore({ version: 2, users: [{ id: 'u1', name: 'A' }], settings: { theme: 'neon' } }, 'en').settings.theme, 'light')
@@ -188,6 +188,45 @@ test('history is capped at 500; performanceSummary of an empty progress is safe'
   const perf2 = performanceSummary(p, NOW + 86400000)
   assert.equal(perf2.daysActive, 2)
   assert.equal(perf2.streak, 2)
+})
+
+test('buildLeaderboard ranks users by distinct solved problems, then clean rate / streak / attempts, ignoring unknown cards', () => {
+  const s = defaultStore('en', NOW)
+  const player1 = s.users[0]
+  const alice = addUser(s, 'Alice')
+  const bob = addUser(s, 'Bob')
+  const attempt = (prog, id, clean, rating) => {
+    prog.cards[id] = prog.cards[id] || { phase: 'review', reps: 1 }
+    recordAttempt(prog, { problemId: id, ts: NOW, rating, clean, revealed: false, mistakes: clean ? 0 : 1, hints: 0, elapsedMs: 1000, wasNew: false })
+  }
+  // Alice: 2 distinct solved in 2 attempts, 1 clean (50%), streak 1
+  attempt(s.progress[alice.id], 'p1', true, 'good')
+  attempt(s.progress[alice.id], 'p2', false, 'hard')
+  // Bob: 2 distinct solved in 4 attempts, 2 clean (50%), streak 1 → wins the attempts tie-break
+  attempt(s.progress[bob.id], 'p1', true, 'good')
+  attempt(s.progress[bob.id], 'p1', false, 'hard')
+  attempt(s.progress[bob.id], 'p2', true, 'good')
+  attempt(s.progress[bob.id], 'p2', false, 'hard')
+  // unknown/removed problem ids never inflate a row
+  s.progress[alice.id].cards['not-in-bank'] = { phase: 'review', reps: 1, attempts: 1 }
+  const rows = buildLeaderboard(s, [{ id: 'p1' }, { id: 'p2' }, { id: 'p3' }, { id: 'p4' }], NOW)
+  assert.deepEqual(rows.map((r) => r.name), ['Bob', 'Alice', 'Player 1'])
+  assert.deepEqual(rows.map((r) => r.rank), [1, 2, 3])
+  assert.equal(rows[0].solved, 2)
+  assert.equal(rows[1].solved, 2, 'the unknown card is ignored')
+  assert.equal(rows[0].cleanRate, 0.5)
+  assert.equal(rows[1].cleanRate, 0.5)
+  assert.equal(rows[0].streak, 1)
+  assert.equal(rows[0].attempts, 4)
+  assert.equal(rows[1].attempts, 2)
+  assert.equal(rows[2].solved, 0)
+  assert.equal(rows[2].attempts, 0)
+  assert.equal(rows[2].cleanRate, null)
+  assert.equal(rows[0].userId, bob.id)
+  assert.equal(rows[1].userId, alice.id)
+  assert.equal(rows[2].userId, player1.id)
+  assert.ok(!('index' in rows[0]))
+  assert.deepEqual(buildLeaderboard(s, [], NOW).map((r) => r.solved), [0, 0, 0])
 })
 
 test('v1 store migrates: one user, cards/daily/prefs + language/view preserved', () => {

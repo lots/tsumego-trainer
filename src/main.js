@@ -10,13 +10,15 @@ import {
 import {
   loadStore, saveStore as persistStore, emptyProgress, NEW_OPTIONS,
   validateUserName, addUser, renameUser, deleteUser, setActiveUser,
-  recordAttempt, performanceSummary, makeBackup, parseBackup, pruneUnknownProblems,
+  recordAttempt, performanceSummary, makeBackup, parseBackup, pruneUnknownProblems, buildLeaderboard,
 } from './users.js'
 import { resolveLang, translate, formatDueDelay, formatDateTime } from './i18n.js'
 import { boardGeometry, renderBoardSvg, pointFromEvent, ghostPosition, colLabel, rowLabel } from './board-svg.js'
 import { pickForm, transformPoint, inversePoint, transformSignMap } from './symmetry.js'
 import { chooseNextId } from './selection.js'
 import { APP_NAME, APP_VERSION } from './version.js'
+import { inferRoles } from './role-inference.js'
+import { signedKomiForCrop } from './komi.js'
 import { buildImportedCollection, SET_ID_RE, suggestSetId } from './collection-core.js'
 import { loadImportedCollections, saveImportedCollection, deleteImportedCollection } from './user-collections.js'
 import {
@@ -64,6 +66,11 @@ const app = {
   editorGeom: null,
   editorBoard: null,
   importState: null, // in-app SGF collection import dialog state, see openImportDialog()
+  engineThinking: false, // a KataGo genmove request is pending
+  engineRequestToken: null, // invalidates late engine replies after undo/next/new game
+  engineStatus: { state: 'idle', detail: '' }, // Settings availability display
+  engineStatusTimer: null,
+  engineStatusToken: null,
 }
 
 // ---------------------------------------------------------------- utilities
@@ -106,6 +113,65 @@ function collectionOptionsHtml(selected = activeCollection() || 'all') {
     ...problemSetGroups().map((g) => `<option value="${esc(g.id)}"${value === g.id ? ' selected' : ''}>${esc(g.title)} (${g.count})</option>`),
   ].join('')
 }
+function engineSettings() {
+  return (app.store && app.store.settings && app.store.settings.engine) || {}
+}
+function engineEnabled() {
+  return !!(app.store && app.store.settings && app.store.settings.engine && app.store.settings.engine.enabled)
+}
+function engineRequestConfig() {
+  const e = engineSettings()
+  const mv = Math.trunc(Number(e.maxVisits))
+  return {
+    path: String(e.path || ''),
+    model: String(e.model || ''),
+    config: String(e.config || ''),
+    maxVisits: Number.isFinite(mv) && mv >= 1 ? Math.min(mv, 100000) : 100,
+  }
+}
+function engineStatusText() {
+  const st = app.engineStatus || { state: 'idle', detail: '' }
+  if (st.state === 'checking') return t('engineStatusChecking')
+  if (st.state === 'available') return t('engineStatusAvailable')
+  if (st.state === 'unavailable') return t('engineStatusUnavailable', { detail: st.detail || t('engineNotDetected') })
+  return t('engineStatusIdle')
+}
+function updateEngineStatusDom() {
+  const el = document.querySelector('[data-engine-status]')
+  if (!el) return
+  el.textContent = engineStatusText()
+  el.dataset.state = (app.engineStatus && app.engineStatus.state) || 'idle'
+}
+async function checkEngineStatus() {
+  const token = {}
+  app.engineStatusToken = token
+  app.engineStatus = { state: 'checking', detail: '' }
+  updateEngineStatusDom()
+  try {
+    const r = await fetch('__engine/status', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...engineRequestConfig(), enabled: engineEnabled() }),
+    })
+    const body = await r.json().catch(() => null)
+    if (app.engineStatusToken !== token) return
+    if (r.ok && body && body.ok) {
+      if (body.available) app.engineStatus = { state: 'available', detail: '' }
+      else app.engineStatus = {
+        state: 'unavailable',
+        detail: (body.missing && body.missing.length ? body.missing.join(', ') : body.error) || '',
+      }
+    } else {
+      app.engineStatus = { state: 'unavailable', detail: (body && body.error) || `HTTP ${r.status}` }
+    }
+  } catch (e) {
+    if (app.engineStatusToken === token) app.engineStatus = { state: 'unavailable', detail: t('engineNotDetected') }
+  }
+  updateEngineStatusDom()
+}
+function scheduleEngineStatusCheck(delay = 500) {
+  clearTimeout(app.engineStatusTimer)
+  app.engineStatusTimer = setTimeout(() => { app.engineStatusTimer = null; checkEngineStatus() }, delay)
+}
 const ratingKey = (r) => r[0].toUpperCase() + r.slice(1)
 function initialOf(name) {
   const chars = Array.from(String(name || '').trim())
@@ -131,9 +197,12 @@ const ICONS = {
   eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.6"/>',
   undo: '<path d="M4 9h10a5 5 0 0 1 0 10H9"/><path d="M8 5 4 9l4 4"/>',
   skip: '<path d="M5 5l9 7-9 7V5z"/><path d="M18 5v14"/>',
+  pass: '<path d="M5 12h14"/><path d="M15 8l4 4-4 4"/>',
+  flag: '<path d="M5 21V4M5 5h13l-2 4 2 4H5"/>',
   refresh: '<path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20 4v7h-7"/>',
   pencil: '<path d="M4 20h4L19.5 8.5a2 2 0 0 0 0-2.8l-1.2-1.2a2 2 0 0 0-2.8 0L4 16v4z"/><path d="M13.5 6.5l4 4"/>',
   trash: '<path d="M4 7h16M9 7V4.5h6V7M6 7l1 13h10l1-13M10 11v5M14 11v5"/>',
+  trophy: '<path d="M8 21h8M12 17v4M7 4h10v4a5 5 0 0 1-10 0V4zM7 6H4v1a3 3 0 0 0 3 3M17 6h3v1a3 3 0 0 1-3 3"/>',
 }
 function icon(name, size = 18) {
   return `<svg class="ic" viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`
@@ -363,6 +432,7 @@ function stats() {
 
 // ---------------------------------------------------------------- actions
 function startNext() {
+  cancelEngineWait()
   const id = nextCardId()
   if (id) { startCard(id); return }
   app.currentId = null
@@ -376,6 +446,7 @@ function startNext() {
 }
 function startCard(id) {
   if (!PROBLEM_BY_ID.has(id)) return
+  cancelEngineWait()
   app.skipped.delete(id)
   app.currentId = id
   app.session = new PuzzleSession(getPuzzle(id))
@@ -423,7 +494,7 @@ function rate(rating) {
 
 function doHint() {
   const s = app.session
-  if (!s) return
+  if (!s || app.engineThinking) return
   if (app.hint) {
     app.hintVisible = !app.hintVisible
     render()
@@ -440,7 +511,7 @@ function doHint() {
 }
 function doReveal() {
   const s = app.session
-  if (!s) return
+  if (!s || app.engineThinking) return
   const r = s.reveal()
   if (!r) return
   app.hint = null
@@ -452,11 +523,14 @@ function doReveal() {
 function doUndo() {
   const s = app.session
   if (!s) return
+  const pending = cancelEngineWait()
   if (s.undo()) { app.hint = null; app.wrongGuess = null; app.feedback = null; render() }
+  else if (pending) { app.feedback = null; render() }
 }
 function doRetry() {
   const s = app.session
   if (!s) return
+  cancelEngineWait()
   if (s.retry()) { app.hint = null; app.wrongGuess = null; app.feedback = null; render() }
 }
 function doNextProblem() {
@@ -474,18 +548,27 @@ function restartRound() {
   startNext()
 }
 
-function handleBoardPoint(x, y) {
-  const s = app.session
-  if (!s || app.modal) return
-  // x,y are display coordinates in the current orientation → map back to SGF coords
-  const [ox, oy] = inversePoint(app.form, x, y, s.puzzle.size)
-  const res = s.tryMove(ox, oy)
+function cancelEngineWait() {
+  const had = !!(app.engineThinking || app.engineRequestToken)
+  app.engineThinking = false
+  app.engineRequestToken = null
+  return had
+}
+
+function handleMoveResult(s, x, y, res) {
   switch (res.type) {
     case 'ignored':
       return
     case 'illegal':
       app.hint = null
       app.feedback = { kind: 'illegal', reason: res.reason || '' }
+      render()
+      return
+    case 'wrong-line':
+      // Still inside the recorded refutation: keep the neutral board, no X yet.
+      app.hint = null
+      app.wrongGuess = null
+      app.feedback = null
       render()
       return
     case 'wrong': {
@@ -522,12 +605,298 @@ function handleBoardPoint(x, y) {
   }
 }
 
+/** Build the engine payload from the session's SGF-coordinate history. */
+function buildEnginePosition(s, geom, extraMoves = []) {
+  const moves = []
+  const add = (mv) => {
+    if (!mv) return
+    if (mv.pass) { moves.push({ color: mv.color, pass: true }); return }
+    const [mx, my] = transformPoint(app.form, mv.x, mv.y, s.puzzle.size)
+    moves.push({ color: mv.color, x: mx - geom.x0, y: my - geom.y0 })
+  }
+  for (const h of s.history) add(h.move)
+  for (const mv of extraMoves) add(mv)
+  return { sgfText: buildInitialCropSgf(s.puzzle, geom, inferRoles(s.puzzle)), moves }
+}
+
+async function postEngineJson(path, body) {
+  const r = await fetch(path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  })
+  let data = null
+  try { data = await r.json() } catch (e) { /* non-JSON response */ }
+  if (!r.ok || !data || !data.ok) {
+    const err = new Error((data && data.error) || `HTTP ${r.status}`)
+    if (data && Array.isArray(data.gtpLog)) err.gtpLog = data.gtpLog
+    throw err
+  }
+  return data
+}
+
+function setGtpLog(s, log) {
+  if (!s) return
+  if (Array.isArray(log)) s.gtpLog = log.join('\n')
+  else if (typeof log === 'string') s.gtpLog = log
+  if (s.gtpLog.length > 24000) s.gtpLog = s.gtpLog.slice(-24000)
+}
+
+function beginEngineWait(feedbackKind) {
+  const token = {}
+  app.engineThinking = true
+  app.engineRequestToken = token
+  app.feedback = { kind: feedbackKind }
+  app.hint = null
+  app.wrongGuess = null
+  render()
+  return token
+}
+
+function runEngineMoveRequest({ s, geom, snapshot, payload, engineColor, fallback }) {
+  const token = beginEngineWait('engineThinking')
+  postEngineJson('__engine/move', { ...engineRequestConfig(), ...payload, color: engineColor }).then((result) => {
+    if (app.engineRequestToken !== token || app.session !== s) return
+    setGtpLog(s, result.gtpLog)
+    if (result.resign) {
+      app.engineRequestToken = null
+      app.engineThinking = false
+      s.recordEngineResult({ winner: 'user', reason: 'engine-resign' })
+      app.feedback = null
+      app.hint = null
+      app.wrongGuess = null
+      render()
+      return
+    }
+    app.engineRequestToken = null
+    app.engineThinking = false
+    let engineMove
+    if (result.pass) {
+      engineMove = { color: engineColor, pass: true }
+    } else {
+      const [edx, edy] = [geom.x0 + result.x, geom.y0 + result.y]
+      const [eox, eoy] = inversePoint(app.form, edx, edy, s.puzzle.size)
+      engineMove = { color: engineColor, x: eox, y: eoy }
+    }
+    const applied = s.applyEngineReply(engineMove)
+    if (!applied.ok) {
+      s.restoreTurnSnapshot(snapshot)
+      app.feedback = {
+        kind: 'engineError',
+        message: applied.phase === 'engine' ? 'KataGo returned an illegal move' : (applied.reason || 'invalid move'),
+      }
+      render()
+      return
+    }
+    if (s.consecutivePasses() >= 2) {
+      requestEngineScore(s, geom, snapshot)
+      return
+    }
+    app.feedback = result.pass ? { kind: 'enginePassed' } : null
+    app.hint = null
+    app.wrongGuess = null
+    render()
+  }).catch((err) => {
+    if (app.engineRequestToken !== token || app.session !== s) return
+    app.engineRequestToken = null
+    app.engineThinking = false
+    const message = String((err && err.message) || err || '')
+    s.restoreTurnSnapshot(snapshot)
+    setGtpLog(s, err && err.gtpLog)
+    if (s.engineActive) {
+      app.feedback = { kind: 'engineError', message }
+      render()
+      return
+    }
+    if (typeof fallback === 'function') fallback(message)
+    else {
+      app.feedback = { kind: 'engineError', message }
+      render()
+    }
+  })
+}
+
+function requestEngineTurn(s, probe, ox, oy, x, y, geom) {
+  const [dx, dy] = transformPoint(app.form, ox, oy, s.puzzle.size)
+  if (dx < geom.x0 || dx >= geom.x0 + geom.cols || dy < geom.y0 || dy >= geom.y0 + geom.rows) {
+    showToast(t('engineOutsideCrop'))
+    return
+  }
+  const engineColor = probe.color === 'B' ? 'W' : 'B'
+  let payload
+  try {
+    payload = buildEnginePosition(s, geom, [{ color: probe.color, x: ox, y: oy }])
+  } catch (e) {
+    showToast(t('engineError', { msg: String(e && e.message || e) }))
+    return
+  }
+  const snapshot = s.takeTurnSnapshot()
+  // Show the user's move immediately, then let KataGo choose the other side.
+  const userApplied = s.applyEngineUserMove(ox, oy)
+  if (!userApplied.ok) {
+    showToast(t('engineError', { msg: userApplied.reason || 'invalid move' }))
+    return
+  }
+  runEngineMoveRequest({
+    s, geom, snapshot, payload, engineColor,
+    fallback: () => {
+      // Unavailable/failed engine: behave exactly like the normal trainer.
+      handleMoveResult(s, x, y, s.tryMove(ox, oy))
+    },
+  })
+}
+
+/** Use KataGo ownership to remove engine-confirmed dead stones from the final board. */
+function removeDeadStonesFromScore(s, geom, ownership) {
+  if (!Array.isArray(ownership)) return 0
+  const points = []
+  const size = s.puzzle.size
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const sign = s.board.get([x, y])
+      if (!sign) continue
+      const [dx, dy] = transformPoint(app.form, x, y, size)
+      const lx = dx - geom.x0
+      const ly = dy - geom.y0
+      if (lx < 0 || ly < 0 || ly >= ownership.length || lx >= ownership[ly].length) continue
+      const white = ownership[ly][lx]
+      if ((sign === 1 && white > 0.5) || (sign === -1 && white < 0.5)) points.push({ x, y })
+    }
+  }
+  return s.removeDeadStones(points)
+}
+
+function requestEngineScore(s, geom, snapshot) {
+  let payload
+  try {
+    payload = buildEnginePosition(s, geom)
+  } catch (e) {
+    if (snapshot) s.restoreTurnSnapshot(snapshot)
+    app.feedback = { kind: 'engineError', message: String(e && e.message || e) }
+    render()
+    return
+  }
+  const token = beginEngineWait('engineScoring')
+  postEngineJson('__engine/score', { ...engineRequestConfig(), ...payload }).then((result) => {
+    if (app.engineRequestToken !== token || app.session !== s) return
+    app.engineRequestToken = null
+    app.engineThinking = false
+    setGtpLog(s, result.gtpLog)
+    const userColor = s.puzzle.toPlay
+    const winner = result.winnerColor ? (result.winnerColor === userColor ? 'user' : 'engine') : 'draw'
+    const recorded = s.recordEngineResult({
+      winner, reason: 'passes', score: result.score || '',
+      winnerColor: result.winnerColor || null, margin: result.margin,
+    })
+    if (!recorded.ok) {
+      if (snapshot) s.restoreTurnSnapshot(snapshot)
+      app.feedback = { kind: 'engineError', message: recorded.reason || 'invalid result' }
+      render()
+      return
+    }
+    removeDeadStonesFromScore(s, geom, result.ownership)
+    app.feedback = null
+    app.hint = null
+    app.wrongGuess = null
+    render()
+  }).catch((err) => {
+    if (app.engineRequestToken !== token || app.session !== s) return
+    app.engineRequestToken = null
+    app.engineThinking = false
+    if (snapshot) s.restoreTurnSnapshot(snapshot)
+    setGtpLog(s, err && err.gtpLog)
+    app.feedback = { kind: 'engineError', message: String((err && err.message) || err || '') }
+    render()
+  })
+}
+
+function doPass() {
+  const s = app.session
+  if (!s || app.modal || app.engineThinking || !engineEnabled()) return
+  if (!s.engineActive || s.engineGameOver) return
+  const geom = boardGeometry(s.puzzle, 'crop', app.form)
+  const previousPass = s.consecutivePasses() >= 1
+  const snapshot = s.takeTurnSnapshot()
+  const applied = s.applyEngineUserPass()
+  if (!applied.ok) {
+    showToast(t('engineError', { msg: applied.reason || 'invalid pass' }))
+    return
+  }
+  if (previousPass) {
+    requestEngineScore(s, geom, snapshot)
+    return
+  }
+  let payload
+  try {
+    payload = buildEnginePosition(s, geom)
+  } catch (e) {
+    s.restoreTurnSnapshot(snapshot)
+    showToast(t('engineError', { msg: String(e && e.message || e) }))
+    return
+  }
+  runEngineMoveRequest({
+    s, geom, snapshot, payload, engineColor: s.turn, fallback: null,
+  })
+}
+
+function doResign() {
+  const s = app.session
+  if (!s || app.modal || app.engineThinking || !s.engineActive || s.engineGameOver) return
+  s.recordEngineResult({ winner: 'engine', reason: 'user-resign' })
+  app.feedback = null
+  app.hint = null
+  app.wrongGuess = null
+  render()
+}
+
+function handleBoardPoint(x, y) {
+  const s = app.session
+  if (!s || app.modal || app.engineThinking) return
+  // x,y are display coordinates in the current orientation → map back to SGF coords
+  const [ox, oy] = inversePoint(app.form, x, y, s.puzzle.size)
+  if (engineEnabled()) {
+    if (s.engineActive) {
+      const probe = s.probeUserMove(ox, oy)
+      if (!probe.ok) {
+        if (probe.type === 'illegal') {
+          app.hint = null
+          app.feedback = { kind: 'illegal', reason: probe.reason || '' }
+          render()
+        }
+        return
+      }
+      requestEngineTurn(s, probe, ox, oy, x, y, boardGeometry(s.puzzle, 'crop', app.form))
+      return
+    }
+    const probe = s.probeUserMove(ox, oy)
+    // KataGo only takes over moves that leave the SGF tree. Recorded wrong
+    // branches stay interactive: the user plays their side along the refutation
+    // line and only the opponent's replies are auto-played.
+    if (probe.ok && !probe.inTree) {
+      const geom = boardGeometry(s.puzzle, 'crop', app.form)
+      const [dx, dy] = transformPoint(app.form, ox, oy, s.puzzle.size)
+      if (dx >= geom.x0 && dx < geom.x0 + geom.cols && dy >= geom.y0 && dy < geom.y0 + geom.rows) {
+        requestEngineTurn(s, probe, ox, oy, x, y, geom)
+        return
+      }
+    }
+  } else if (s.engineActive) {
+    showToast(t('engineTurnedOff'))
+    return
+  }
+  handleMoveResult(s, x, y, s.tryMove(ox, oy))
+}
+
 function showToast(text) {
   const token = {}
   app.toast = { text, token }
   render()
   setTimeout(() => {
-    if (app.toast && app.toast.token === token) { app.toast = null; render() }
+    if (app.toast && app.toast.token === token) {
+      app.toast = null
+      // Removing the toast does not change any other part of the screen; a full
+      // re-render here would replace an open dialog (and swallow in-flight clicks).
+      const el = appEl && appEl.querySelector('.toast')
+      if (el) el.remove()
+    }
   }, 2600)
 }
 
@@ -550,6 +919,7 @@ function exportProgress() {
 }
 
 function resetUIForSwitch() {
+  cancelEngineWait()
   app.skipped.clear()
   app.roundDone.clear()
   app.currentId = null
@@ -695,7 +1065,9 @@ function renderTopbar() {
       <svg class="chev" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
     </button>
     <div class="top-actions">
+      ${engineEnabled() ? `<button type="button" class="engine-on-badge" data-action="open-settings" title="${esc(t('engineOnBadgeTitle'))}" aria-label="${esc(t('engineOnBadgeTitle'))}"><span class="engine-on-dot" aria-hidden="true"></span>${esc(t('engineOnBadge'))}</button>` : ''}
       <button class="btn ghost" data-action="open-deck" aria-label="${esc(t('library'))}">${icon('grid')}<span>${esc(t('library'))}</span></button>
+      <button class="btn ghost" data-action="open-leaderboard" aria-label="${esc(t('leaderboard'))}">${icon('trophy')}<span>${esc(t('leaderboard'))}</span></button>
       <div class="view-switch lang-switch" role="group" aria-label="${esc(t('setLanguage'))}">
         <button class="view-option${lang() === 'zh' ? ' is-active' : ''}" data-action="set-main-language" data-lang="zh" aria-pressed="${lang() === 'zh'}" title="${esc(t('setLanguage'))}" lang="zh-CN">中文</button>
         <button class="view-option${lang() === 'en' ? ' is-active' : ''}" data-action="set-main-language" data-lang="en" aria-pressed="${lang() === 'en'}" title="${esc(t('setLanguage'))}" lang="en">EN</button>
@@ -772,6 +1144,25 @@ function renderFeedback(s, puzzle) {
       <div class="fb-mark" aria-hidden="true">${mark}</div>
       <div class="fb-content"><div class="fb-title">${esc(title)}</div>${body ? `<p class="fb-body">${esc(body)}</p>` : ''}${extra}</div>
     </section>`
+  if (s.engineResult) {
+    const r = s.engineResult
+    let kind = 'info'
+    let mark = '½'
+    let title = t('engineDraw')
+    if (r.winner === 'user') { kind = 'ok'; mark = '✓'; title = t('engineWin') }
+    else if (r.winner === 'engine') { kind = 'bad'; mark = '✗'; title = t('engineLose') }
+    let body = ''
+    if (r.reason === 'passes') {
+      body = t('engineBothPassed')
+      if (r.score) body += ' ' + t('engineFinalScore', { score: r.score })
+    } else if (r.reason === 'engine-resign') {
+      body = t('engineResigned')
+    } else if (r.reason === 'user-resign') {
+      body = t('engineUserResigned')
+    }
+    if (r.deadRemoved) body += ' ' + t('engineDeadRemoved', { n: r.deadRemoved })
+    return card(kind, mark, title, body)
+  }
   switch (fb.kind) {
     case 'correct':
       return card('ok', '✓', t('correctShort'), '')
@@ -781,6 +1172,14 @@ function renderFeedback(s, puzzle) {
       return card('info', '◎', t('solvedByReveal'), t('revealedNote') + (s.answerCaptures > 0 ? ` ${t('answerTotalCaptures', { n: s.answerCaptures })}` : ''), quote(fb.comment))
     case 'hint':
       return card('info', '?', t('hintUsed'), '')
+    case 'engineThinking':
+      return card('info', '…', t('engineThinkingTitle'), t('engineThinkingBody'))
+    case 'engineScoring':
+      return card('info', '…', t('engineScoringTitle'), t('engineScoringBody'))
+    case 'enginePassed':
+      return card('info', '…', t('enginePassedTitle'), t('enginePassedBody'))
+    case 'engineError':
+      return card('bad', '!', t('engineErrorTitle'), t('engineError', { msg: fb.message || '' }))
     case 'wrongOff':
       return card('bad', '✗', t('wrongOffTree'), '')
     case 'refuted':
@@ -788,6 +1187,7 @@ function renderFeedback(s, puzzle) {
     case 'illegal':
       return card('bad', '!', t('illegal', { reason: illegalReason(fb.reason) }), '')
     default:
+      if (s.engineActive) return card('info', '⚙', t('engineModeTitle'), t('engineModeBody'))
       return card('idle', puzzle.toPlay === 'B' ? '●' : '○', side, '')
   }
 }
@@ -808,7 +1208,7 @@ function renderBoardColumn() {
   const form = app.form
   const viewMode = app.store.settings.view === 'full' ? 'full' : 'crop'
   const geom = boardGeometry(puzzle, viewMode, form)
-  const interactive = !s.isSolved && !s.isRefuting
+  const interactive = !s.isSolved && !s.isRefuting && !app.engineThinking && !s.engineGameOver
   // Render a display-oriented copy of the board & markers; the session itself
   // always works in original SGF coordinates.
   const displayBoard = { signMap: transformSignMap(s.displayBoard.signMap, form, size) }
@@ -829,15 +1229,22 @@ function renderBoardColumn() {
     return (m.color === 'B' ? 1 : -1) === sign
   }) : null
   const out = renderBoardSvg({
-    puzzle, board: displayBoard, geom, interactive, lastMove: toDisplayMove(s.lastMove()),
+    puzzle, board: displayBoard, geom, interactive, lastMove: s.engineGameOver ? null : toDisplayMove(s.lastMove()),
     hint: app.hintVisible ? app.hint : null, wrongGuess: app.wrongGuess, numbers: boardNumbers,
   })
   app.geom = geom
   app.interactive = interactive
-  const sideLabel = p.toPlay === 'B' ? t('blackToPlay') : t('whiteToPlay')
+  const chipColor = s.engineActive ? s.turn : p.toPlay
+  const sideLabel = s.engineGameOver
+    ? t('engineGameOverChip')
+    : s.engineActive
+    ? (app.engineThinking
+      ? t('engineThinkingTurn', { side: chipColor === 'B' ? t('roleBlack') : t('roleWhite') })
+      : t('engineYourTurn', { side: chipColor === 'B' ? t('roleBlack') : t('roleWhite') }))
+    : (p.toPlay === 'B' ? t('blackToPlay') : t('whiteToPlay'))
   return `<section class="board-column">
     <div class="board-top">
-      <div class="turn-chip ${p.toPlay === 'B' ? 'dark' : 'light'}"><span class="stone-dot ${p.toPlay === 'B' ? 'b' : 'w'}"></span>${esc(sideLabel)}</div>
+      <div class="turn-chip ${chipColor === 'B' ? 'dark' : 'light'}"><span class="stone-dot ${chipColor === 'B' ? 'b' : 'w'}"></span>${esc(sideLabel)}</div>
       <div class="board-meta">${esc(p.setTitle)} · ${esc(p.label)}</div>
     </div>
     <div class="goban" id="board" style="aspect-ratio:${geom.width} / ${geom.height}">${out.svg}</div>
@@ -849,6 +1256,73 @@ function renderBoardColumn() {
       <span class="kbd-hint">H · U · S</span>
     </div>
   </section>`
+}
+
+function buildInitialCropSgf(puzzle, geom, roles) {
+  const initialMap = Array.from({ length: puzzle.size }, () => new Array(puzzle.size).fill(0))
+  for (const stone of puzzle.setup) initialMap[stone.y][stone.x] = stone.color === 'B' ? 1 : -1
+  const setupMap = transformSignMap(initialMap, app.form, puzzle.size)
+  const ab = []
+  const aw = []
+  for (let y = geom.y0; y < geom.y0 + geom.rows; y += 1) {
+    for (let x = geom.x0; x < geom.x0 + geom.cols; x += 1) {
+      const sign = setupMap[y] ? setupMap[y][x] : 0
+      if (!sign) continue
+      const code = String.fromCharCode(97 + x - geom.x0) + String.fromCharCode(97 + y - geom.y0)
+      if (sign > 0) ab.push(code)
+      else aw.push(code)
+    }
+  }
+  const sizeLabel = geom.cols === geom.rows ? String(geom.cols) : `${geom.cols}:${geom.rows}`
+  const komi = signedKomiForCrop(geom.cols, geom.rows, roles.defender)
+  const side = puzzle.toPlay === 'W' ? 'W' : 'B'
+  let sgfText = `(;FF[4]GM[1]CA[UTF-8]SZ[${sizeLabel}]KM[${komi}]PL[${side}]`
+  if (ab.length) sgfText += `AB[${ab.join('][')}]`
+  if (aw.length) sgfText += `AW[${aw.join('][')}]`
+  return sgfText + ')'
+}
+
+function renderBoardReportCard() {
+  const s = app.session
+  if (!s || app.finished) return ''
+  const puzzle = s.puzzle
+  const roles = inferRoles(puzzle)
+  const attackerLabel = roles.attacker ? t(roles.attacker === 'B' ? 'roleBlack' : 'roleWhite') : t('reportRoleUnclear')
+  const defenderLabel = roles.defender ? t(roles.defender === 'B' ? 'roleBlack' : 'roleWhite') : t('reportRoleUnclear')
+  const roleBasis = t({
+    prompt: 'reportRoleBasisPrompt', comments: 'reportRoleBasisComments',
+    setup: 'reportRoleBasisSetup', unclear: 'reportRoleBasisUnclear',
+  }[roles.basis] || 'reportRoleBasisUnclear')
+  const geom = boardGeometry(puzzle, 'crop', app.form)
+  // Counts describe the board as it is right now…
+  const liveMap = transformSignMap(s.displayBoard.signMap, app.form, puzzle.size)
+  let black = 0
+  let white = 0
+  for (const row of liveMap) {
+    for (const sign of row) {
+      if (sign > 0) black += 1
+      else if (sign < 0) white += 1
+    }
+  }
+  // …while the SGF is the puzzle's initial setup only (moves do not change it).
+  const sgfText = buildInitialCropSgf(puzzle, geom, roles)
+  return `<aside class="board-report" role="note" aria-label="${esc(t('reportBoard'))}">
+    <div class="board-report-head">${esc(t('reportBoard'))}</div>
+    <div class="board-report-row"><span>${esc(t('reportCropSize'))}</span><strong data-report="crop-size">${geom.cols} × ${geom.rows}</strong></div>
+    <div class="board-report-role-line">
+      <span><span class="board-report-role-label">${esc(t('reportAttacker'))}</span> <strong data-report="attacker">${esc(attackerLabel)}</strong></span>
+      <span><span class="board-report-role-label">${esc(t('reportDefender'))}</span> <strong data-report="defender">${esc(defenderLabel)}</strong></span>
+    </div>
+    <p class="board-report-role-basis" data-report="role-basis">${esc(roleBasis)}</p>
+    <div class="board-report-stones">
+      <span class="board-report-stone"><i class="stone-dot b"></i>${esc(t('reportBlack'))} <strong data-report="black">${black}</strong></span>
+      <span class="board-report-stone"><i class="stone-dot w"></i>${esc(t('reportWhite'))} <strong data-report="white">${white}</strong></span>
+    </div>
+    <label class="board-report-sgf-label" for="board-report-sgf">${esc(t('reportSgfLabel'))}</label>
+    <textarea class="board-report-sgf" id="board-report-sgf" data-report="sgf" readonly rows="4" spellcheck="false" autocomplete="off" wrap="soft">${esc(sgfText)}</textarea>
+    <label class="board-report-sgf-label" for="board-report-gtp">${esc(t('reportGtpLabel'))}</label>
+    <textarea class="board-report-sgf board-report-gtp" id="board-report-gtp" data-report="gtp" readonly rows="5" spellcheck="false" autocomplete="off" wrap="off" placeholder="${esc(t('reportGtpEmpty'))}">${esc(s.gtpLog || '')}</textarea>
+  </aside>`
 }
 
 function renderAnswerCard(s) {
@@ -897,20 +1371,30 @@ function renderSide() {
       <button class="btn solid wide" data-action="retry">${icon('refresh')}<span>${esc(t('retry'))}</span></button>
       <button class="btn text wide" data-action="next-problem" title="${esc(t('nextProblemHint'))}">${esc(t('nextProblemBtn'))}</button>
     </div>`
-  } else {
+  } else if (s.engineGameOver) {
     controls = `<div class="control-stack">
-      <div class="controls-grid">
+      <button class="btn text wide" data-action="next-problem" title="${esc(t('nextProblemHint'))}">${esc(t('nextProblemBtn'))} <span aria-hidden="true">→</span></button>
+    </div>`
+  } else {
+    const engineMode = s.engineActive
+    controls = `<div class="control-stack">
+      ${engineMode || s.isWrongLine ? '' : `<div class="controls-grid">
         <button class="btn soft" data-action="hint" aria-pressed="${!!(app.hint && app.hintVisible)}">${icon('bulb')}<span>${esc(t(app.hint && app.hintVisible ? 'hideHint' : 'hint'))}</span></button>
         <button class="btn soft" data-action="show-solution">${icon('eye')}<span>${esc(t('showSolution'))}</span></button>
-      </div>
+      </div>`}
       <div class="controls-grid two">
-        <button class="btn text" data-action="undo" ${s.history.length ? '' : 'disabled'}>${icon('undo')}<span>${esc(t('undo'))}</span></button>
+        <button class="btn text" data-action="undo" ${s.history.length && !s.isWrongLine ? '' : 'disabled'}>${icon('undo')}<span>${esc(t('undo'))}</span></button>
         <button class="btn text" data-action="next-problem" title="${esc(t('nextProblemHint'))}">${icon('skip')}<span>${esc(t('nextProblemBtn'))}</span></button>
       </div>
+      ${engineMode ? `<div class="controls-grid two">
+        <button class="btn soft" data-action="engine-pass" ${app.engineThinking ? 'disabled' : ''}>${icon('pass')}<span>${esc(t('pass'))}</span></button>
+        <button class="btn text" data-action="engine-resign" ${app.engineThinking ? 'disabled' : ''}>${icon('flag')}<span>${esc(t('resign'))}</span></button>
+      </div>` : ''}
+      ${engineMode ? `<p class="micro center">${esc(t('engineModeHint'))}</p>` : ''}
     </div>`
   }
   return `<aside class="side action-col">${fb}${answerCard}<div class="control-stack">${controls}</div>
-    ${s.isSolved ? '' : `<p class="micro howto">${esc(t('shortcutsPlay'))}</p>`}
+    ${s.isSolved || s.engineActive || s.isWrongLine ? '' : `<p class="micro howto">${esc(t('shortcutsPlay'))}</p>`}
   </aside>`
 }
 
@@ -1503,6 +1987,7 @@ function renderUsersModal() {
       <p class="micro">${esc(t('usersNote'))}</p>
       <div class="modal-foot">
         <button class="btn ghost" data-action="open-performance">${esc(t('openPerformance'))}</button>
+        <button class="btn ghost" data-action="open-leaderboard">${icon('trophy', 16)} ${esc(t('leaderboard'))}</button>
         <button class="btn solid" data-action="close-modal">${esc(t('close'))}</button>
       </div>
     </div>
@@ -1557,7 +2042,49 @@ function renderPerformanceModal() {
       <h3>${esc(t('perfRecent'))}</h3>
       ${recent ? `<ul class="attempt-list">${recent}</ul>` : `<p class="body-text">${esc(t('perfNoRecent'))}</p>`}
       <p class="micro">${esc(t('perfNote'))}</p>
-      <div class="modal-foot"><button class="btn ghost" data-action="open-users">${esc(t('usersTitle'))}</button><button class="btn solid" data-action="close-modal">${esc(t('close'))}</button></div>
+      <div class="modal-foot"><button class="btn ghost" data-action="open-users">${esc(t('usersTitle'))}</button><button class="btn ghost" data-action="open-leaderboard">${icon('trophy', 16)} ${esc(t('leaderboard'))}</button><button class="btn solid" data-action="close-modal">${esc(t('close'))}</button></div>
+    </div>
+  </div>`
+}
+
+function renderLeaderboardModal() {
+  const rows = buildLeaderboard(app.store, PROBLEMS, now())
+  const total = PROBLEMS.length
+  const bodyRows = rows.map((row) => {
+    const isYou = row.userId === app.store.activeUserId
+    return `<tr class="leaderboard-row${isYou ? ' is-you' : ''}" data-user-id="${esc(row.userId)}" data-rank="${row.rank}">
+      <td><span class="leaderboard-rank${row.rank === 1 ? ' is-first' : ''}">${row.rank}</span></td>
+      <td><div class="leaderboard-player"><span class="avatar avatar-sm" style="background:${esc(row.color)}">${esc(initialOf(row.name))}</span><span class="leaderboard-name">${esc(row.name)}</span>${isYou ? `<span class="you-badge">${esc(t('currentUser'))}</span>` : ''}</div></td>
+      <td class="num"><span class="leaderboard-solved">${row.solved}</span> <small>/ ${total}</small></td>
+      <td class="num">${esc(fmtPercent(row.cleanRate))}</td>
+      <td class="num">${esc(t('daysUnit', { n: row.streak }))}</td>
+      <td class="num">${row.attempts}</td>
+    </tr>`
+  }).join('')
+  return `<div class="overlay" data-action="backdrop">
+    <div class="modal leaderboard-modal" role="dialog" aria-modal="true" aria-label="${esc(t('leaderboard'))}">
+      <div class="modal-head">
+        <div><h2>${esc(t('leaderboard'))}</h2><p class="modal-sub">${esc(t('leaderboardSub'))}</p></div>
+        <button class="icon-btn" data-action="close-modal" aria-label="${esc(t('close'))}">✕</button>
+      </div>
+      <div class="leaderboard-table-wrap">
+        <table class="leaderboard-table">
+          <thead><tr>
+            <th scope="col">${esc(t('leaderboardRank'))}</th>
+            <th scope="col">${esc(t('leaderboardPlayer'))}</th>
+            <th scope="col" class="num">${esc(t('leaderboardSolved'))}</th>
+            <th scope="col" class="num">${esc(t('perfCleanRate'))}</th>
+            <th scope="col" class="num">${esc(t('perfStreak'))}</th>
+            <th scope="col" class="num">${esc(t('perfAttempts'))}</th>
+          </tr></thead>
+          <tbody>${bodyRows}</tbody>
+        </table>
+      </div>
+      <p class="micro leaderboard-note">${esc(t('leaderboardNote', { total }))}</p>
+      <div class="modal-foot">
+        <button class="btn ghost" data-action="open-users">${esc(t('usersTitle'))}</button>
+        <button class="btn solid" data-action="close-modal">${esc(t('close'))}</button>
+      </div>
     </div>
   </div>`
 }
@@ -1574,6 +2101,7 @@ function renderSettingsModal() {
     .map(([v, label]) => `<option value="${v}" ${(s.theme || 'light') === v ? 'selected' : ''}>${esc(label)}</option>`).join('')
   const pickOpts = [['sequence', t('pickModeSequence')], ['random', t('pickModeRandom')]]
     .map(([v, label]) => `<option value="${v}" ${(prefs.pickMode || 'sequence') === v ? 'selected' : ''}>${esc(label)}</option>`).join('')
+  const eng = s.engine || {}
   const credit = DATA && DATA.meta && DATA.meta.credit
   const creditHtml = credit ? `<p class="body-text">${esc(t('aboutData', { attribution: credit.attribution, license: credit.license }))}</p>
       <p class="body-text micro"><a href="${esc(credit.sourceUrl)}" target="_blank" rel="noopener">${esc(t('aboutSourceLink'))}</a> · <a href="${esc(credit.licenseUrl)}" target="_blank" rel="noopener">${esc(t('aboutLicenseLink'))}</a></p>` : ''
@@ -1594,6 +2122,18 @@ function renderSettingsModal() {
       <p class="micro">${esc(t('setViewHint'))}</p>
       <div class="form-row"><label for="set-theme">${esc(t('setTheme'))}</label><select id="set-theme" data-setting="theme">${themeOpts}</select></div>
       <p class="micro">${esc(t('setThemeHint'))}</p>
+      <hr class="sep">
+      <h3>${esc(t('engineSection'))}</h3>
+      <div class="form-row"><label for="set-engine-on">${esc(t('engineEnable'))}</label><label class="engine-toggle"><input type="checkbox" id="set-engine-on" data-setting="engineEnabled"${eng.enabled ? ' checked' : ''}><span>${esc(eng.enabled ? t('engineOn') : t('engineOff'))}</span></label></div>
+      <p class="micro">${esc(t('engineEnableHint'))}</p>
+      <div class="engine-fields">
+        <div class="form-row"><label for="set-engine-path">${esc(t('enginePath'))}</label><input id="set-engine-path" class="text-input" data-engine-field="path" value="${esc(eng.path || '')}" spellcheck="false" autocomplete="off"></div>
+        <div class="form-row"><label for="set-engine-model">${esc(t('engineModel'))}</label><input id="set-engine-model" class="text-input" data-engine-field="model" value="${esc(eng.model || '')}" spellcheck="false" autocomplete="off"></div>
+        <div class="form-row"><label for="set-engine-config">${esc(t('engineConfig'))}</label><input id="set-engine-config" class="text-input" data-engine-field="config" value="${esc(eng.config || '')}" spellcheck="false" autocomplete="off"></div>
+        <div class="form-row"><label for="set-engine-visits">${esc(t('engineVisits'))}</label><input id="set-engine-visits" class="text-input engine-number" type="number" min="1" max="100000" step="1" data-engine-field="maxVisits" value="${esc(eng.maxVisits ?? 100)}"></div>
+        <p class="micro engine-status" data-engine-status data-state="${esc((app.engineStatus && app.engineStatus.state) || 'idle')}">${esc(engineStatusText())}</p>
+        <p class="micro">${esc(t('engineDefaultsNote'))}</p>
+      </div>
       <hr class="sep">
       <div class="form-row"><label>${esc(t('usersTitle'))}</label><button class="btn soft" data-action="open-users">${esc(t('manageUsers'))}</button></div>
       <p class="micro">${esc(t('usersSub'))}</p>
@@ -1627,7 +2167,8 @@ function html() {
     ${finished ? renderDone() : renderBoardColumn()}
     ${finished ? '' : renderSide()}
   </main>
-  ${app.modal === 'editor' ? renderEditorModal() : app.modal === 'deck' ? renderDeckModal() : app.modal === 'settings' ? renderSettingsModal() : app.modal === 'users' ? renderUsersModal() : app.modal === 'performance' ? renderPerformanceModal() : app.modal === 'import' ? renderImportModal() : ''}
+  ${finished ? '' : renderBoardReportCard()}
+  ${app.modal === 'editor' ? renderEditorModal() : app.modal === 'deck' ? renderDeckModal() : app.modal === 'settings' ? renderSettingsModal() : app.modal === 'users' ? renderUsersModal() : app.modal === 'performance' ? renderPerformanceModal() : app.modal === 'leaderboard' ? renderLeaderboardModal() : app.modal === 'import' ? renderImportModal() : ''}
   ${app.toast ? `<div class="toast" role="status">${esc(app.toast.text)}</div>` : ''}
   <footer class="footer">
     <span class="footer-who"><span class="avatar avatar-sm" style="background:${esc(u.color)}">${esc(initialOf(u.name))}</span><span>${esc(t('currentUserLabel'))}: <strong>${esc(u.name)}</strong></span></span>
@@ -1754,7 +2295,7 @@ function wireEvents() {
       }
       case 'editor-save-library': editorSaveToLibrary(); break
       case 'editor-download': editorDownloadSgf(); break
-      case 'open-settings': app.modal = 'settings'; render(); break
+      case 'open-settings': app.modal = 'settings'; render(); checkEngineStatus(); break
       case 'set-main-language': {
         const next = el.dataset.lang === 'zh' ? 'zh' : 'en'
         if (app.store.settings.language !== next) { app.store.settings.language = next; saveStore(); render() }
@@ -1762,6 +2303,7 @@ function wireEvents() {
       }
       case 'open-users': openUsersModal(); break
       case 'open-performance': app.modal = 'performance'; app.renamingId = null; app.userError = null; render(); break
+      case 'open-leaderboard': app.modal = 'leaderboard'; app.renamingId = null; app.userError = null; render(); break
       case 'switch-user': switchToUser(el.dataset.id); break
       case 'add-user': submitNewUser(); break
       case 'rename-user': beginRenameUser(el.dataset.id); break
@@ -1806,6 +2348,8 @@ function wireEvents() {
       case 'hint': doHint(); break
       case 'show-solution': doReveal(); break
       case 'undo': doUndo(); break
+      case 'engine-pass': doPass(); break
+      case 'engine-resign': doResign(); break
       case 'skip':
       case 'next-problem': doNextProblem(); break
       case 'retry': doRetry(); break
@@ -1883,13 +2427,21 @@ function wireEvents() {
     }
     if (tgt && tgt.matches && tgt.matches('[data-setting]')) {
       const key = tgt.dataset.setting
-      let val = tgt.value
+      let val = tgt.type === 'checkbox' ? tgt.checked : tgt.value
       if (key === 'newPerDay') val = parseInt(val, 10) || 0
       if (key === 'view' && !['crop', 'full'].includes(val)) val = 'crop'
       if (key === 'theme' && !['light', 'medium', 'dark'].includes(val)) val = 'light'
       if (key === 'language' && !['auto', 'zh', 'en'].includes(val)) val = 'auto'
       if (key === 'pickMode' && !['sequence', 'random'].includes(val)) val = 'sequence'
       if (key === 'collection' && val !== 'all' && !PROBLEMS.some((p) => p.set === val)) val = 'all'
+      if (key === 'engineEnabled') {
+        if (!app.store.settings.engine) app.store.settings.engine = {}
+        app.store.settings.engine.enabled = val === true
+        saveStore()
+        render()
+        scheduleEngineStatusCheck(0)
+        return
+      }
       if (key === 'newPerDay') prog().prefs.newPerDay = NEW_OPTIONS.includes(val) ? val : 10
       else if (key === 'pickMode') {
         if ((prog().prefs.pickMode || 'sequence') !== val) {
@@ -1920,6 +2472,22 @@ function wireEvents() {
       const field = e.target.dataset.importField
       if (field === 'title') app.importState.title = e.target.value
       else if (field === 'setId') app.importState.setId = e.target.value
+      return
+    }
+    if (app.modal === 'settings' && e.target && e.target.dataset && e.target.dataset.engineField) {
+      const field = e.target.dataset.engineField
+      if (!app.store.settings.engine) app.store.settings.engine = {}
+      const eng = app.store.settings.engine
+      if (field === 'maxVisits') {
+        const n = Math.trunc(Number(e.target.value))
+        if (Number.isFinite(n) && n >= 1) eng.maxVisits = Math.min(n, 100000)
+      } else if (field === 'path' || field === 'model' || field === 'config') {
+        eng[field] = e.target.value
+      } else return
+      saveStore()
+      app.engineStatus = { state: 'idle', detail: '' }
+      updateEngineStatusDom()
+      scheduleEngineStatusCheck(600)
       return
     }
     const ed = app.editor
@@ -2020,6 +2588,11 @@ async function boot() {
         modal: app.modal,
         solved: !!(app.session && app.session.isSolved),
         refuting: !!(app.session && app.session.isRefuting),
+        wrongLine: !!(app.session && app.session.isWrongLine),
+        engineActive: !!(app.session && app.session.engineActive),
+        engineGameOver: !!(app.session && app.session.engineGameOver),
+        engineResult: app.session && app.session.engineResult ? { ...app.session.engineResult } : null,
+        engineThinking: !!app.engineThinking,
         mistakes: app.session ? app.session.mistakes : null,
         hintsUsed: app.session ? app.session.hintsUsed : null,
         historyLength: app.session ? app.session.history.length : null,
@@ -2036,6 +2609,7 @@ async function boot() {
         roundDone: [...app.roundDone],
         importedCollections: IMPORTED.map((c) => ({ setId: c.setId, title: c.setTitle, count: (c.problems || []).length, profile: c.profile, tags: ((c.taxonomy && c.taxonomy.tags) || []).length })),
         totalProblems: PROBLEMS.length,
+        leaderboard: buildLeaderboard(app.store, PROBLEMS, now()),
         form: app.form,
         formNumber: app.form + 1,
         stats: stats(),
@@ -2069,6 +2643,15 @@ async function boot() {
       if (!m) return null
       const [x, y] = transformPoint(app.form, m.x, m.y, s.puzzle.size)
       return { x, y, originalX: m.x, originalY: m.y }
+    },
+    refutationAnswer: () => {
+      const s = app.session
+      if (!s || !s.isWrongLine) return null
+      const c = (s.node.children || [])[0]
+      const m = c ? nodeMove(c) : null
+      if (!m || m.color !== s.puzzle.toPlay) return null
+      const [x, y] = transformPoint(app.form, m.x, m.y, s.puzzle.size)
+      return { x, y, color: m.color, originalX: m.x, originalY: m.y }
     },
     // test helpers for the "8 forms" feature: set a specific form / restart the
     // current problem in a fresh session (which picks a new random form).

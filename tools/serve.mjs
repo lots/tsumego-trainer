@@ -6,6 +6,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { saveAuthoredPuzzle } from './authoring.mjs'
+import { EngineService } from './engine-service.mjs'
 
 const ROOT = path.resolve(import.meta.dirname, '..')
 const TYPES = {
@@ -31,8 +32,9 @@ const TYPES = {
  *   pages open that channel (plain `npm start` / static hosting do not).
  */
 export function startServer(port = 0, options = {}) {
-  const { onLiveClients = null, liveSignal = false, problemsDir = null, authoring = true } = options
+  const { onLiveClients = null, liveSignal = false, problemsDir = null, authoring = true, engine = true } = options
   const authorDir = problemsDir || path.join(ROOT, 'problems')
+  const engineService = engine ? new EngineService() : null
   const liveClients = new Set()
   const sendJson = (res, status, body) => {
     res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
@@ -74,6 +76,49 @@ export function startServer(port = 0, options = {}) {
       sendJson(res, 400, { ok: false, error: e.message })
     }
   }
+  const originAllowed = (req) => {
+    if (!req.headers.origin) return true
+    try { return new URL(req.headers.origin).host === req.headers.host } catch (e) { return false }
+  }
+  async function handleEngineStatus(req, res) {
+    if (!originAllowed(req)) { sendJson(res, 403, { ok: false, error: 'forbidden origin' }); return }
+    try {
+      const body = await readJsonBody(req)
+      sendJson(res, 200, engineService.status(body))
+    } catch (e) {
+      sendJson(res, 400, { ok: false, error: e.message })
+    }
+  }
+  async function handleEngineMove(req, res) {
+    if (!originAllowed(req)) { sendJson(res, 403, { ok: false, error: 'forbidden origin' }); return }
+    try {
+      const body = await readJsonBody(req)
+      const result = await engineService.generate(body)
+      sendJson(res, 200, result)
+    } catch (e) {
+      sendJson(res, e && e.status ? e.status : 400, {
+        ok: false,
+        code: (e && e.code) || 'engine-error',
+        error: (e && e.message) || String(e),
+        gtpLog: Array.isArray(e && e.gtpLog) ? e.gtpLog : undefined,
+      })
+    }
+  }
+  async function handleEngineScore(req, res) {
+    if (!originAllowed(req)) { sendJson(res, 403, { ok: false, error: 'forbidden origin' }); return }
+    try {
+      const body = await readJsonBody(req)
+      const result = await engineService.finalScore(body)
+      sendJson(res, 200, result)
+    } catch (e) {
+      sendJson(res, e && e.status ? e.status : 400, {
+        ok: false,
+        code: (e && e.code) || 'engine-error',
+        error: (e && e.message) || String(e),
+        gtpLog: Array.isArray(e && e.gtpLog) ? e.gtpLog : undefined,
+      })
+    }
+  }
   const notifyLive = () => {
     if (!onLiveClients) return
     try { onLiveClients(liveClients.size) } catch (e) { /* ignore listener errors */ }
@@ -82,6 +127,22 @@ export function startServer(port = 0, options = {}) {
     const server = http.createServer((req, res) => {
       try {
         const u = new URL(req.url, 'http://localhost')
+        // Local-only KataGo bridge used by the board report.
+        if (engineService && u.pathname === '/__engine/status') {
+          if (req.method !== 'POST') { sendJson(res, 405, { ok: false, error: 'POST required' }); return }
+          handleEngineStatus(req, res)
+          return
+        }
+        if (engineService && u.pathname === '/__engine/move') {
+          if (req.method !== 'POST') { sendJson(res, 405, { ok: false, error: 'POST required' }); return }
+          handleEngineMove(req, res)
+          return
+        }
+        if (engineService && u.pathname === '/__engine/score') {
+          if (req.method !== 'POST') { sendJson(res, 405, { ok: false, error: 'POST required' }); return }
+          handleEngineScore(req, res)
+          return
+        }
         // Local-only puzzle authoring API (the in-app editor's "Save to Library").
         // Static dist deployments do not have this endpoint.
         if (authoring && u.pathname === '/__author/status') {
@@ -142,6 +203,7 @@ export function startServer(port = 0, options = {}) {
       }
     })
     server.on('error', reject)
+    server.on('close', () => { if (engineService) engineService.stop() })
     server.listen(port, '127.0.0.1', () => resolve({ server, port: server.address().port, liveClients: () => liveClients.size }))
   })
 }

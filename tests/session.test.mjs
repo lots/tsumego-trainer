@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { nodeMove, firstCorrectChild, isCorrectChild } from '../src/puzzle-model.js'
+import { nodeMove, firstCorrectChild, isCorrectChild, buildPuzzle } from '../src/puzzle-model.js'
 import { PuzzleSession } from '../src/session.js'
 import { puzzleById, loadData, sampleTest } from './helpers.mjs'
 
@@ -22,6 +22,22 @@ function solveMainLine(session, { preferAlt = null } = {}) {
     assert.ok(res.type === 'correct' || res.type === 'solved', `unexpected ${res.type} ${res.reason || ''}`)
   }
   return usedAlt
+}
+
+function followWrongLine(session) {
+  let guard = 0
+  let last = null
+  while (session.isWrongLine) {
+    guard += 1
+    assert.ok(guard < 80, 'wrong-line loop terminates')
+    const child = (session.node.children || [])[0]
+    const m = child ? nodeMove(child) : null
+    assert.ok(m && m.color === session.puzzle.toPlay, 'the next refutation move is for the user to play')
+    last = session.tryMove(m.x, m.y)
+    if (last.type === 'wrong') break
+    assert.equal(last.type, 'wrong-line')
+  }
+  return last
 }
 
 sampleTest('solving the main line reaches the recorded success comment', () => {
@@ -57,7 +73,7 @@ sampleTest('problem 1 auto-plays the opponent reply and ends with Correct', () =
   assert.equal(s.history.length, 3)
 })
 
-sampleTest('a wrong branch enters refutation mode with the terminal comment, and retry restores everything', () => {
+sampleTest('a recorded wrong branch continues interactively and shows the X only at the end', () => {
   const p = puzzleById('ggg-easy-002')
   const s = new PuzzleSession(p)
   const startBoard = s.board.signMap.map((row) => row.join(',')).join(';')
@@ -68,27 +84,35 @@ sampleTest('a wrong branch enters refutation mode with the terminal comment, and
   })
   assert.ok(wrong)
   const wm = nodeMove(wrong)
-  const r = s.tryMove(wm.x, wm.y)
-  assert.equal(r.type, 'wrong')
-  assert.equal(r.reason, 'refuted')
-  assert.equal(s.mistakes, 1)
+  const first = s.tryMove(wm.x, wm.y)
+  assert.equal(first.type, 'wrong-line')
+  assert.equal(s.mistakes, 0, 'the mistake is only counted when the refutation line ends')
+  assert.equal(s.isRefuting, false)
+  assert.equal(s.isWrongLine, true)
+  assert.equal(s.refutation, null)
+  assert.equal(s.displayBoard, s.board)
+  assert.equal(s.lastWrongGuess, null, 'no X is shown while the refutation line is still being played')
+  assert.ok(s.history.length > 0)
+  assert.notEqual(s.board.signMap.map((row) => row.join(',')).join(';'), startBoard)
+  assert.equal(s.hint(), null, 'no hint while following a refutation line')
+  assert.equal(s.reveal(), null, 'no reveal while following a refutation line')
+  const last = followWrongLine(s)
+  assert.equal(last.type, 'wrong')
+  assert.equal(last.reason, 'refuted')
   assert.equal(s.isRefuting, true)
+  assert.equal(s.isWrongLine, false)
+  assert.equal(s.mistakes, 1)
+  assert.equal(s.clean, false)
   assert.ok(s.refutation.moves.length >= 1)
   assert.ok(s.refutation.comment.length > 0)
-  assert.equal(s.displayBoard !== s.board, true)
-  // board shown during refutation differs from the untouched solving position
-  assert.notEqual(s.displayBoard.signMap.map((row) => row.join(';')).join(';'), startBoard)
-  // further moves are ignored while refuting
-  assert.equal(s.tryMove(17, 18).type, 'ignored')
-  // retry: back to the original position, mistake count kept
+  // The X/retry controls appear only now; retry restores the position before
+  // the wrong move and keeps the mistake count.
   assert.equal(s.retry(), true)
   assert.equal(s.isRefuting, false)
   assert.equal(s.refutation, null)
   assert.equal(s.mistakes, 1)
   assert.equal(s.history.length, 0)
   assert.equal(s.board.signMap.map((row) => row.join(',')).join(';'), startBoard)
-  assert.equal(s.clean, false)
-  // now the right answer is accepted
   solveMainLine(s)
   assert.equal(s.isSolved, true)
   assert.deepEqual(s.tryMove(17, 18), { type: 'ignored', reason: 'solved' })
@@ -231,14 +255,19 @@ sampleTest('show answer numbers the complete main line even after partial progre
   assert.equal(s.board.signMap.flat().join(','), fresh.board.signMap.flat().join(','), 'board matches the canonical final position')
 })
 
-sampleTest('reveal is unavailable while refuting or after solving; reset clears the answer overlay', () => {
+sampleTest('reveal is unavailable during a wrong-line refutation, then works after retry; reset clears the overlay', () => {
   const p = puzzleById('ggg-easy-002')
   const s = new PuzzleSession(p)
   const wrong = p.root.children.find((c) => !p.meta.get(c).hasPositive)
   const wm = nodeMove(wrong)
   assert.equal(s.tryMove(wm.x, wm.y).type, 'wrong')
-  assert.equal(s.reveal(), null, 'no reveal during refutation')
-  s.retry()
+  if (s.isWrongLine) {
+    assert.equal(s.reveal(), null, 'no reveal while the refutation is still being played')
+    followWrongLine(s)
+  }
+  assert.equal(s.isRefuting, true)
+  assert.equal(s.reveal(), null, 'no reveal in the finished refutation')
+  assert.equal(s.retry(), true)
   const r = s.reveal()
   assert.ok(r && r.moves.length > 0)
   assert.equal(s.reveal(), null, 'no second reveal after solving')
@@ -268,7 +297,7 @@ sampleTest('alternative correct answers are accepted by the session (easy 001, 0
   }
 })
 
-sampleTest('refuting one move then solving another still works on every seed problem', () => {
+sampleTest('rejecting one wrong branch then solving still works on every seed problem', () => {
   const d = loadData()
   let checked = 0
   for (const p0 of d.problems) {
@@ -281,13 +310,148 @@ sampleTest('refuting one move then solving another still works on every seed pro
     if (wrong) {
       const wm = nodeMove(wrong)
       const r = s.tryMove(wm.x, wm.y)
-      assert.equal(r.type, 'wrong', p0.id)
+      assert.ok(r.type === 'wrong' || r.type === 'wrong-line', p0.id)
+      if (s.isWrongLine) followWrongLine(s)
       assert.equal(s.isRefuting, true, p0.id)
       assert.equal(s.retry(), true, p0.id)
     }
     solveMainLine(s)
-    assert.equal(s.isSolved, true, `${p0.id} solvable after a wrong move + retry`)
+    assert.equal(s.isSolved, true, `${p0.id} solvable after a wrong branch`)
     checked += 1
   }
   assert.equal(checked, 420)
+})
+
+test('engine continuation: off-tree moves are probed, applied atomically with a KataGo reply, and undone', () => {
+  const p = buildPuzzle({
+    id: 'engine-test',
+    sgfText: '(;FF[4]GM[1]CA[UTF-8]SZ[9]AB[aa][ab]AW[ba][bb]PL[B](;B[ee]C[Correct])(;B[ff]C[Wrong]))',
+  })
+  const s = new PuzzleSession(p)
+  // A move outside the recorded children is detected without mutating the session.
+  let probe = s.probeUserMove(8, 8)
+  assert.equal(probe.ok, true)
+  assert.equal(probe.inTree, false)
+  assert.equal(s.history.length, 0)
+  assert.equal(s.mistakes, 0)
+  // Commit the user move plus the engine's reply in one transaction.
+  const applied = s.applyEngineExchange({ user: { color: 'B', x: 8, y: 8 }, engine: { color: 'W', x: 7, y: 7 } })
+  assert.equal(applied.ok, true)
+  assert.equal(s.engineActive, true)
+  assert.equal(s.turn, 'B')
+  assert.equal(s.board.get([8, 8]), 1)
+  assert.equal(s.board.get([7, 7]), -1)
+  assert.equal(s.history.length, 2)
+  assert.equal(s.mistakes, 0)
+  // Once out of the tree every later move is handled by the engine path.
+  probe = s.probeUserMove(0, 8)
+  assert.equal(probe.ok, true)
+  assert.equal(probe.inTree, false)
+  assert.equal(s.tryMove(0, 8).type, 'ignored')
+  assert.equal(s.hint(), null)
+  assert.equal(s.reveal(), null)
+  // Undo removes both the engine reply and the user deviation, returning to the tree.
+  assert.equal(s.undo(), true)
+  assert.equal(s.engineActive, false)
+  assert.equal(s.history.length, 0)
+  assert.equal(s.board.get([8, 8]), 0)
+  assert.equal(s.node, p.root)
+  assert.ok(s.hint())
+})
+
+test('engine continuation supports a KataGo pass and rebuilds it on undo', () => {
+  const p = buildPuzzle({
+    id: 'engine-pass-test',
+    sgfText: '(;FF[4]GM[1]CA[UTF-8]SZ[9]AB[aa]AW[bb]PL[B](;B[ee]C[Correct]))',
+  })
+  const s = new PuzzleSession(p)
+  const r = s.applyEngineExchange({ user: { color: 'B', x: 8, y: 8 }, engine: { color: 'W', pass: true } })
+  assert.equal(r.ok, true)
+  assert.equal(r.pass, true)
+  assert.equal(s.turn, 'B')
+  assert.equal(s.history.length, 2)
+  assert.equal(s.history[1].move.pass, true)
+  assert.equal(s.board.get([8, 8]), 1)
+  assert.equal(s.undo(), true)
+  assert.equal(s.engineActive, false)
+  assert.equal(s.board.get([8, 8]), 0)
+})
+
+test('engine game can show the user move first, then apply the reply or roll back', () => {
+  const p = buildPuzzle({
+    id: 'engine-sequential-test',
+    sgfText: '(;FF[4]GM[1]CA[UTF-8]SZ[9]AB[aa]AW[bb]PL[B](;B[ee]C[Correct]))',
+  })
+  const s = new PuzzleSession(p)
+  const snap = s.takeTurnSnapshot()
+  const user = s.applyEngineUserMove(8, 8)
+  assert.equal(user.ok, true)
+  assert.equal(s.engineActive, true)
+  assert.equal(s.turn, 'W')
+  assert.equal(s.history.length, 1)
+  assert.equal(s.board.get([8, 8]), 1)
+  assert.equal(s.applyEngineReply({ color: 'W', x: 7, y: 7 }).ok, true)
+  assert.equal(s.turn, 'B')
+  assert.equal(s.history.length, 2)
+  assert.equal(s.applyEngineReply({ color: 'W', x: 6, y: 6 }).ok, false)
+
+  const s2 = new PuzzleSession(p)
+  const snap2 = s2.takeTurnSnapshot()
+  assert.equal(s2.applyEngineUserMove(8, 8).ok, true)
+  s2.restoreTurnSnapshot(snap2)
+  assert.equal(s2.engineActive, false)
+  assert.equal(s2.turn, 'B')
+  assert.equal(s2.history.length, 0)
+  assert.equal(s2.board.get([8, 8]), 0)
+  assert.equal(s2.node, p.root)
+  assert.ok(s2.hint())
+})
+
+test('an off-tree move from an active wrong-line refutation can hand over to KataGo', () => {
+  const p = buildPuzzle({
+    id: 'engine-wrong-line-test',
+    sgfText: '(;FF[4]GM[1]CA[UTF-8]SZ[9]AB[aa]AW[bb]PL[B](;B[ee]C[Correct])(;B[ff];W[gg];B[hh]C[Wrong]))',
+  })
+  const s = new PuzzleSession(p)
+  const wrong = s.tryMove(5, 5)
+  assert.equal(wrong.type, 'wrong-line')
+  assert.equal(s.isWrongLine, true)
+  assert.equal(s.turn, 'B')
+  const probe = s.probeUserMove(0, 8)
+  assert.equal(probe.ok, true)
+  assert.equal(probe.inTree, false)
+  assert.equal(s.applyEngineUserMove(0, 8).ok, true)
+  assert.equal(s.engineActive, true)
+  assert.equal(s.isWrongLine, false)
+  assert.equal(s.isRefuting, false)
+  assert.equal(s.mode, 'solving')
+  assert.equal(s.applyEngineReply({ color: 'W', pass: true }).ok, true)
+  assert.equal(s.turn, 'B')
+  assert.equal(s.engineActive, true)
+})
+
+test('two consecutive engine-game passes record the final result and block further play', () => {
+  const p = buildPuzzle({
+    id: 'engine-result-test',
+    sgfText: '(;FF[4]GM[1]CA[UTF-8]SZ[9]AB[aa]AW[bb]PL[B](;B[ee]C[Correct]))',
+  })
+  const s = new PuzzleSession(p)
+  const first = s.applyEngineExchange({ user: { color: 'B', x: 8, y: 8 }, engine: { color: 'W', pass: true } })
+  assert.equal(first.ok, true)
+  assert.equal(s.consecutivePasses(), 1)
+  assert.equal(s.applyEngineUserPass().ok, true)
+  assert.equal(s.consecutivePasses(), 2)
+  assert.equal(s.engineResult, null)
+  assert.equal(s.recordEngineResult({ winner: 'user', reason: 'passes', score: 'B+2.5', winnerColor: 'B', margin: 2.5 }).ok, true)
+  assert.equal(s.engineGameOver, true)
+  assert.equal(s.engineResult.winner, 'user')
+  assert.equal(s.engineResult.score, 'B+2.5')
+  assert.equal(s.removeDeadStones([{ x: 8, y: 8 }]), 1)
+  assert.equal(s.board.get([8, 8]), 0)
+  assert.equal(s.engineResult.deadRemoved, 1)
+  assert.equal(s.probeUserMove(0, 8).ok, false)
+  assert.equal(s.applyEngineUserPass().ok, false)
+  assert.equal(s.applyEngineReply({ color: 'B', pass: true }).ok, false)
+  assert.equal(s.undo(), false)
+  assert.equal(s.recordEngineResult({ winner: 'engine', reason: 'user-resign' }).ok, false)
 })

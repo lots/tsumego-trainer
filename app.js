@@ -1077,6 +1077,13 @@
   function playRecorded(board, move) {
     return board.makeMove(move.color === "B" ? 1 : -1, [move.x, move.y], REPLAY_OPTS);
   }
+  function nodePassColor(node) {
+    const d = node && node.data || {};
+    for (const color of ["B", "W"]) {
+      if (Object.prototype.hasOwnProperty.call(d, color) && d[color][0] === "") return color;
+    }
+    return null;
+  }
   function countCaptures(before, after, moverSign) {
     let n = 0;
     const b = before.signMap;
@@ -1109,15 +1116,25 @@
       this.solvedBy = null;
       this.solvedComment = "";
       this.refutation = null;
+      this.wrongLine = null;
       this.lastWrongGuess = null;
       this.answerMoves = [];
       this.answerCaptures = 0;
+      this.engineActive = false;
+      this.engineResult = null;
+      this.gtpLog = "";
     }
     get isSolved() {
       return this.status === "solved";
     }
     get isRefuting() {
       return this.mode === "refuting";
+    }
+    get isWrongLine() {
+      return this.mode === "wrong-line";
+    }
+    get engineGameOver() {
+      return !!this.engineResult;
     }
     get displayBoard() {
       return this.mode === "refuting" && this.refutation ? this.refutation.board : this.board;
@@ -1131,7 +1148,7 @@
         return m ? { ...m } : null;
       }
       for (let i = this.history.length - 1; i >= 0; i -= 1) {
-        if (this.history[i].move) return { ...this.history[i].move };
+        if (this.history[i].move && !this.history[i].move.pass) return { ...this.history[i].move };
       }
       return null;
     }
@@ -1145,6 +1162,12 @@
         this.board = after;
         this.turn = m.color === "B" ? "W" : "B";
         applied = { ...m, captures };
+      } else {
+        const passColor = nodePassColor(child);
+        if (passColor) {
+          this.turn = passColor === "B" ? "W" : "B";
+          applied = { color: passColor, pass: true, captures: 0 };
+        }
       }
       this.node = child;
       this.history.push({ node: child, byUser: !!byUser, move: applied });
@@ -1207,6 +1230,7 @@
     tryMove(x, y) {
       if (this.status === "solved") return { type: "ignored", reason: "solved" };
       if (this.mode === "refuting") return { type: "ignored", reason: "refuting" };
+      if (this.engineActive) return { type: "ignored", reason: "engine-active" };
       if (this.turn !== this.puzzle.toPlay) return { type: "ignored", reason: "not-your-turn" };
       if (!this.board.has([x, y])) return { type: "ignored", reason: "out-of-board" };
       const color = this.turn;
@@ -1215,6 +1239,22 @@
         this.board.makeMove(sign, [x, y], USER_MOVE_OPTS);
       } catch (e) {
         return { type: "illegal", reason: e.message };
+      }
+      if (this.mode === "wrong-line") {
+        const node2 = this.node;
+        const match2 = (node2.children || []).find((child) => {
+          const m = nodeMove(child);
+          return m && m.x === x && m.y === y && m.color === color;
+        });
+        if (!match2) {
+          this.mistakes += 1;
+          this.lastWrongGuess = { x, y, color };
+          return { type: "wrong", reason: "off-tree" };
+        }
+        this.lastWrongGuess = null;
+        this._applyNode(match2, true);
+        const reply2 = this._autoReply();
+        return this._afterWrongLineMove(reply2);
       }
       const node = this.node;
       const match = (node.children || []).find((child) => {
@@ -1227,10 +1267,13 @@
         return { type: "wrong", reason: "off-tree" };
       }
       if (!isCorrectChild(this.puzzle, node, match)) {
-        this.mistakes += 1;
-        this.lastWrongGuess = { x, y, color };
-        this._startRefutation(match);
-        return { type: "wrong", reason: "refuted" };
+        this.lastWrongGuess = null;
+        const snapshot = this.takeTurnSnapshot();
+        this.mode = "wrong-line";
+        this.wrongLine = { snapshot };
+        this._applyNode(match, true);
+        const reply2 = this._autoReply();
+        return this._afterWrongLineMove(reply2);
       }
       this.lastWrongGuess = null;
       this._applyNode(match, true);
@@ -1238,6 +1281,221 @@
       const reply = this._autoReply();
       if (this._checkSolved()) return { type: "solved", reply, comment: this.solvedComment, lastMove: this.lastMove() };
       return { type: "correct", reply, lastMove: this.lastMove() };
+    }
+    /**
+     * Check a would-be user move without changing mistakes, history or feedback.
+     * The UI uses this to decide whether a move leaves the SGF tree and should be
+     * handed over to KataGo. Once engineActive is true every move is off-tree.
+     */
+    probeUserMove(x, y) {
+      if (this.status === "solved") return { ok: false, type: "ignored", reason: "solved" };
+      if (this.mode === "refuting") return { ok: false, type: "ignored", reason: "refuting" };
+      if (this.engineResult) return { ok: false, type: "ignored", reason: "game-over" };
+      if (this.engineActive) {
+        if (this.turn !== this.puzzle.toPlay) return { ok: false, type: "ignored", reason: "not-your-turn" };
+        if (!this.board.has([x, y])) return { ok: false, type: "ignored", reason: "out-of-board" };
+        try {
+          this.board.makeMove(this.turn === "B" ? 1 : -1, [x, y], USER_MOVE_OPTS);
+        } catch (e) {
+          return { ok: false, type: "illegal", reason: e.message };
+        }
+        return { ok: true, color: this.turn, x, y, match: null, inTree: false, correct: false, engineActive: true };
+      }
+      if (this.turn !== this.puzzle.toPlay) return { ok: false, type: "ignored", reason: "not-your-turn" };
+      if (!this.board.has([x, y])) return { ok: false, type: "ignored", reason: "out-of-board" };
+      const color = this.turn;
+      try {
+        this.board.makeMove(color === "B" ? 1 : -1, [x, y], USER_MOVE_OPTS);
+      } catch (e) {
+        return { ok: false, type: "illegal", reason: e.message };
+      }
+      const node = this.node;
+      const match = (node.children || []).find((child) => {
+        const m = nodeMove(child);
+        return m && m.x === x && m.y === y && m.color === color;
+      }) || null;
+      return { ok: true, color, x, y, match, inTree: !!match, correct: match ? isCorrectChild(this.puzzle, node, match) : false, engineActive: false };
+    }
+    /**
+     * Lightweight snapshot for the async engine request: the user move is shown
+     * immediately, and rolled back only if KataGo cannot answer.
+     */
+    takeTurnSnapshot() {
+      return {
+        board: this.board,
+        history: this.history.slice(),
+        node: this.node,
+        turn: this.turn,
+        engineActive: this.engineActive,
+        engineResult: this.engineResult,
+        mode: this.mode,
+        refutation: this.refutation,
+        wrongLine: this.wrongLine,
+        lastWrongGuess: this.lastWrongGuess
+      };
+    }
+    restoreTurnSnapshot(snapshot) {
+      if (!snapshot) return;
+      this.board = snapshot.board;
+      this.history = snapshot.history.slice();
+      this.node = snapshot.node;
+      this.turn = snapshot.turn;
+      this.engineActive = snapshot.engineActive;
+      this.engineResult = snapshot.engineResult;
+      this.mode = snapshot.mode;
+      this.refutation = snapshot.refutation;
+      this.wrongLine = snapshot.wrongLine;
+      this.lastWrongGuess = snapshot.lastWrongGuess;
+    }
+    /** Apply the user's off-line move immediately (before KataGo replies). */
+    applyEngineUserMove(x, y) {
+      if (this.engineResult) return { ok: false, reason: "game-over" };
+      const probe = this.probeUserMove(x, y);
+      if (!probe.ok) return { ok: false, reason: probe.reason || probe.type };
+      const before = this.board;
+      let after;
+      let captures = 0;
+      try {
+        after = before.makeMove(probe.color === "B" ? 1 : -1, [x, y], USER_MOVE_OPTS);
+        captures = countCaptures(before, after, probe.color === "B" ? 1 : -1);
+      } catch (e) {
+        return { ok: false, reason: e.message };
+      }
+      this.board = after;
+      this.history.push({ node: null, byUser: true, move: { color: probe.color, x, y, captures } });
+      this.turn = probe.color === "B" ? "W" : "B";
+      this.engineActive = true;
+      this.mode = "solving";
+      this.refutation = null;
+      this.wrongLine = null;
+      this.lastWrongGuess = null;
+      return { ok: true, color: probe.color, x, y, captures };
+    }
+    /** Apply KataGo's reply (or pass) after applyEngineUserMove. */
+    applyEngineReply(engine) {
+      if (!engine || !["B", "W"].includes(engine.color)) return { ok: false, reason: "missing-move" };
+      if (!this.engineActive) return { ok: false, reason: "not-engine-game" };
+      if (this.engineResult) return { ok: false, reason: "game-over" };
+      if (this.turn !== engine.color) return { ok: false, reason: "not-engine-turn" };
+      const pass = !!engine.pass;
+      const before = this.board;
+      let after = before;
+      let captures = 0;
+      if (!pass) {
+        try {
+          after = before.makeMove(engine.color === "B" ? 1 : -1, [engine.x, engine.y], REPLAY_OPTS);
+          captures = countCaptures(before, after, engine.color === "B" ? 1 : -1);
+        } catch (e) {
+          return { ok: false, reason: e.message, phase: "engine" };
+        }
+      }
+      this.board = after;
+      this.history.push({
+        node: null,
+        byUser: false,
+        move: pass ? { color: engine.color, pass: true, captures: 0 } : { color: engine.color, x: engine.x, y: engine.y, captures }
+      });
+      this.turn = engine.color === "B" ? "W" : "B";
+      this.lastWrongGuess = null;
+      return { ok: true, captures, pass };
+    }
+    /** User pass at the end of an engine game (no board change). */
+    applyEngineUserPass() {
+      if (!this.engineActive) return { ok: false, reason: "not-engine-game" };
+      if (this.engineResult) return { ok: false, reason: "game-over" };
+      if (this.turn !== this.puzzle.toPlay) return { ok: false, reason: "not-your-turn" };
+      const color = this.turn;
+      this.history.push({ node: null, byUser: true, move: { color, pass: true, captures: 0 } });
+      this.turn = color === "B" ? "W" : "B";
+      this.lastWrongGuess = null;
+      return { ok: true, color, pass: true };
+    }
+    /** Number of consecutive pass moves at the end of the current history. */
+    consecutivePasses() {
+      let n = 0;
+      for (let i = this.history.length - 1; i >= 0; i -= 1) {
+        const m = this.history[i].move;
+        if (!m) continue;
+        if (m.pass) n += 1;
+        else break;
+      }
+      return n;
+    }
+    recordEngineResult(result) {
+      if (!result || !["user", "engine", "draw"].includes(result.winner)) return { ok: false, reason: "invalid-result" };
+      if (!this.engineActive) return { ok: false, reason: "not-engine-game" };
+      if (this.engineResult) return { ok: false, reason: "game-over" };
+      this.engineResult = { ...result };
+      this.lastWrongGuess = null;
+      return { ok: true };
+    }
+    /** Remove engine-confirmed dead stones from the locked final board (display/scoring cleanup). */
+    removeDeadStones(points) {
+      if (!this.engineResult || !Array.isArray(points)) return 0;
+      let board = this.board;
+      let removed = 0;
+      for (const p of points) {
+        if (!p || !Number.isInteger(p.x) || !Number.isInteger(p.y)) continue;
+        if (!board.has([p.x, p.y]) || board.get([p.x, p.y]) === 0) continue;
+        board = board.set([p.x, p.y], 0);
+        removed += 1;
+      }
+      this.board = board;
+      if (removed) this.engineResult.deadRemoved = (this.engineResult.deadRemoved || 0) + removed;
+      return removed;
+    }
+    /**
+     * Commit one user move plus KataGo's reply (or pass) atomically. Kept as a
+     * convenience for tests; the interactive flow applies the user move first so
+     * the board shows it while KataGo is thinking, and calls applyEngineReply later.
+     */
+    applyEngineExchange({ user, engine } = {}) {
+      if (!user || !engine) return { ok: false, reason: "missing-move" };
+      if (this.status === "solved" || this.mode === "refuting") return { ok: false, reason: "not-solving" };
+      if (this.turn !== this.puzzle.toPlay || user.color !== this.puzzle.toPlay) return { ok: false, reason: "not-your-turn" };
+      if (engine.color !== (user.color === "B" ? "W" : "B")) return { ok: false, reason: "wrong-engine-colour" };
+      const snapshot = this.takeTurnSnapshot();
+      const userResult = this.applyEngineUserMove(user.x, user.y);
+      if (!userResult.ok) {
+        this.restoreTurnSnapshot(snapshot);
+        return { ok: false, reason: userResult.reason };
+      }
+      const reply = this.applyEngineReply(engine);
+      if (!reply.ok) {
+        this.restoreTurnSnapshot(snapshot);
+        return { ok: false, reason: reply.reason, phase: "engine" };
+      }
+      return { ok: true, userCaptures: userResult.captures, engineCaptures: reply.captures, pass: reply.pass };
+    }
+    /** Continue an interactive refutation line after a user move + auto reply. */
+    _afterWrongLineMove(reply) {
+      if (!(this.node.children || []).length) return this._finishWrongLine();
+      return { type: "wrong-line", reply, lastMove: this.lastMove() };
+    }
+    /** The recorded refutation has reached its terminal position: report the X now. */
+    _finishWrongLine() {
+      const wl = this.wrongLine;
+      if (!wl) return { type: "wrong", reason: "refuted", comment: "" };
+      const base = wl.snapshot.history.length;
+      const moves = [];
+      let comment = "";
+      for (let i = base; i < this.history.length; i += 1) {
+        const h = this.history[i];
+        if (h.move) moves.push({ ...h.move });
+        const c = h.node ? nodeComment(h.node) : "";
+        if (c) comment = c;
+      }
+      this.refutation = {
+        board: this.board,
+        moves,
+        comment,
+        wrong: moves.length ? { x: moves[0].x, y: moves[0].y, color: moves[0].color } : null,
+        snapshot: wl.snapshot
+      };
+      this.mistakes += 1;
+      this.mode = "refuting";
+      this.wrongLine = null;
+      return { type: "wrong", reason: "refuted", comment, lastMove: this.lastMove() };
     }
     _startRefutation(wrongChild) {
       this.mode = "refuting";
@@ -1278,13 +1536,17 @@
     retry() {
       this.lastWrongGuess = null;
       if (this.mode !== "refuting") return false;
+      if (this.refutation && this.refutation.snapshot) this.restoreTurnSnapshot(this.refutation.snapshot);
       this.mode = "solving";
       this.refutation = null;
+      this.wrongLine = null;
+      this.lastWrongGuess = null;
       return true;
     }
     /** Undo back to the previous user decision (pops opponent reply + user move). */
     undo() {
       if (this.status !== "solving" || this.mode !== "solving") return false;
+      if (this.engineResult) return false;
       if (!this.history.length) return false;
       let removedUser = false;
       while (this.history.length) {
@@ -1301,20 +1563,23 @@
       let board = this.rootBoard;
       let node = this.puzzle.root;
       let turn = this.puzzle.toPlay;
+      let engineActive = false;
       for (const h of this.history) {
         if (h.move) {
-          board = playRecorded(board, h.move);
+          if (!h.move.pass) board = playRecorded(board, h.move);
           turn = h.move.color === "B" ? "W" : "B";
         }
-        node = h.node;
+        if (h.node) node = h.node;
+        else engineActive = true;
       }
       this.board = board;
       this.node = node;
       this.turn = turn;
+      this.engineActive = engineActive;
     }
     /** Highlight the next expected correct move. Returns {x,y} or null. */
     hint() {
-      if (this.status !== "solving" || this.mode !== "solving") return null;
+      if (this.status !== "solving" || this.mode !== "solving" || this.engineActive) return null;
       const child = firstCorrectChild(this.puzzle, this.node);
       if (!child) return null;
       const m = nodeMove(child);
@@ -1329,7 +1594,7 @@
      * correct moves, so the answer diagram always has a complete move order.
      */
     reveal() {
-      if (this.status !== "solving" || this.mode !== "solving") return null;
+      if (this.status !== "solving" || this.mode !== "solving" || this.engineActive) return null;
       this.board = this.rootBoard;
       this.node = this.puzzle.root;
       this.turn = this.puzzle.toPlay;
@@ -1343,7 +1608,7 @@
         const m = nodeMove(child);
         const byUser = !!m && m.color === this.puzzle.toPlay;
         const applied = this._applyNode(child, byUser);
-        if (applied) {
+        if (applied && !applied.pass) {
           this.answerMoves.push({
             n: this.answerMoves.length + 1,
             color: applied.color,
@@ -1490,7 +1755,17 @@
   var NEW_OPTIONS = [5, 10, 15, 20, 30, 50, 0];
   var USER_COLORS = ["#1f6f5c", "#a87427", "#2f5f8f", "#8a4b7a", "#b0503a", "#3f7d6a", "#5d5b94", "#7c5c34"];
   var DEFAULT_PREFS = Object.freeze({ newPerDay: 10, pickMode: "sequence", collection: "all" });
-  var DEFAULT_GLOBAL_SETTINGS = Object.freeze({ language: "auto", view: "crop", theme: "light" });
+  var DEFAULT_ENGINE_SETTINGS = Object.freeze({
+    enabled: false,
+    path: "C:/katago/katago_v1.19_cuda/katago.exe",
+    model: "C:/katago/weights/kata1-tf3-b11c768-s12652M-d6659M.bin.gz",
+    config: "C:/katago/katago_v1.19_cuda/default_gtp.cfg",
+    maxVisits: 100
+  });
+  var DEFAULT_GLOBAL_SETTINGS = Object.freeze({ language: "auto", view: "crop", theme: "light", engine: DEFAULT_ENGINE_SETTINGS });
+  function defaultGlobalSettings() {
+    return { language: "auto", view: "crop", theme: "light", engine: { ...DEFAULT_ENGINE_SETTINGS } };
+  }
   var RATINGS2 = ["again", "hard", "good", "easy"];
   var MAX_HISTORY = 500;
   var num = (v, d = 0) => {
@@ -1585,7 +1860,7 @@
       activeUserId: null,
       users: [],
       progress: {},
-      settings: { ...DEFAULT_GLOBAL_SETTINGS }
+      settings: defaultGlobalSettings()
     };
     const u = { id: makeUserId(store), name: defaultUserName(navLang), createdAt: now2, color: userColor(0) };
     store.users.push(u);
@@ -1683,10 +1958,20 @@
   }
   function sanitizeGlobalSettings(gs) {
     const s = isObj(gs) ? gs : {};
+    const e = isObj(s.engine) ? s.engine : {};
+    const path = (value, fallback) => typeof value === "string" ? value.trim().slice(0, 2048) : fallback;
+    const visits = Math.trunc(Number(e.maxVisits));
     return {
       language: ["auto", "zh", "en"].includes(s.language) ? s.language : "auto",
       view: ["crop", "full"].includes(s.view) ? s.view : "crop",
-      theme: ["light", "medium", "dark"].includes(s.theme) ? s.theme : "light"
+      theme: ["light", "medium", "dark"].includes(s.theme) ? s.theme : "light",
+      engine: {
+        enabled: e.enabled === true,
+        path: path(e.path, DEFAULT_ENGINE_SETTINGS.path),
+        model: path(e.model, DEFAULT_ENGINE_SETTINGS.model),
+        config: path(e.config, DEFAULT_ENGINE_SETTINGS.config),
+        maxVisits: Number.isFinite(visits) && visits >= 1 && visits <= 1e5 ? visits : DEFAULT_ENGINE_SETTINGS.maxVisits
+      }
     };
   }
   function migrateV1(obj, navLang = "en") {
@@ -1882,6 +2167,37 @@
       lastAt: st.lastAt || null
     };
   }
+  function buildLeaderboard(store, problems, now2 = Date.now()) {
+    const users = Array.isArray(store && store.users) ? store.users : [];
+    const known = new Set((Array.isArray(problems) ? problems : []).map((p) => p && p.id).filter(Boolean));
+    const rows = users.map((u, index) => {
+      const progress = store.progress && store.progress[u.id] || emptyProgress();
+      const perf = performanceSummary(progress, now2);
+      let solved = 0;
+      for (const [id, card] of Object.entries(progress.cards || {})) {
+        if (!card || !known.has(id)) continue;
+        if (num(card.reps) > 0 || num(card.attempts) > 0) solved += 1;
+      }
+      return {
+        userId: u.id,
+        name: u.name,
+        color: u.color,
+        index,
+        rank: 0,
+        solved,
+        attempts: perf.attempts,
+        clean: perf.clean,
+        cleanRate: perf.cleanRate,
+        streak: perf.streak,
+        daysActive: perf.daysActive
+      };
+    });
+    rows.sort((a, b) => b.solved - a.solved || (b.cleanRate ?? -1) - (a.cleanRate ?? -1) || b.streak - a.streak || b.attempts - a.attempts || a.index - b.index);
+    rows.forEach((row, i) => {
+      row.rank = i + 1;
+    });
+    return rows.map(({ index, ...row }) => row);
+  }
   function makeBackup(store, now2 = Date.now()) {
     return {
       app: "tsumego-trainer",
@@ -2074,6 +2390,12 @@
       perfNoRecent: "No rated attempts yet \u2014 solve a problem and rate it to start your record.",
       perfNoTime: "\u2014",
       perfNote: "Clean = no wrong move, no hint and no revealed answer. Time runs from problem shown to solved (max 30 min); averages exclude revealed answers.",
+      leaderboard: "Leaderboard",
+      leaderboardSub: "Local players on this device, compared across the whole bank.",
+      leaderboardRank: "Rank",
+      leaderboardPlayer: "Player",
+      leaderboardSolved: "Solved",
+      leaderboardNote: "Ranked by distinct problems solved (out of {total} in the bank). Ties: higher clean rate \u2192 longer current streak \u2192 more attempts. Only rated problems count.",
       secShort: "{n}s",
       minShort: "{n}m",
       cleanTag: "clean",
@@ -2090,6 +2412,65 @@
       currentUserLabel: "User",
       footerNote: "Your progress never leaves this browser.",
       footerCredit: "Problems: Go Game Guru \xB7 CC BY-NC-SA 4.0",
+      reportBoard: "Board report",
+      reportCropSize: "Cropped board size",
+      reportSgfLabel: "Initial SGF (cropped view)",
+      reportGtpLabel: "GTP console",
+      reportGtpEmpty: "No GTP messages yet.",
+      reportAttacker: "Attacker",
+      reportDefender: "Defender",
+      reportRoleUnclear: "Unclear",
+      roleBlack: "Black",
+      roleWhite: "White",
+      reportRoleBasisPrompt: "Inferred from the task text",
+      reportRoleBasisComments: "Inferred from the solution notes",
+      reportRoleBasisSetup: "Rough guess from the setup stone count",
+      reportRoleBasisUnclear: "Not enough information to tell",
+      engineSection: "KataGo engine",
+      engineOnBadge: "KataGo On",
+      engineOnBadgeTitle: "KataGo engine is on \u2014 open Settings",
+      engineYourTurn: "Your turn ({side})",
+      engineThinkingTurn: "KataGo ({side}) is thinking\u2026",
+      engineEnable: "Play KataGo when my move leaves the recorded lines",
+      engineOn: "On",
+      engineOff: "Off",
+      engineEnableHint: "When on, a move outside the SGF tree hands the other side to KataGo. Recorded correct lines and recorded wrong/refutation lines keep the normal SGF flow. If the engine is unavailable or fails, the normal wrong-move feedback is used.",
+      enginePath: "KataGo executable",
+      engineModel: "Model file (.bin.gz)",
+      engineConfig: "GTP config file",
+      engineVisits: "Visits per move",
+      engineStatusIdle: "Engine status: not checked",
+      engineStatusChecking: "Checking KataGo\u2026",
+      engineStatusAvailable: "KataGo found \u2014 it starts on demand",
+      engineStatusUnavailable: "KataGo unavailable: {detail}",
+      engineNotDetected: "local engine server not reachable",
+      engineDefaultsNote: "Local defaults for this device; change the paths for another installation.",
+      engineThinkingTitle: "KataGo is thinking\u2026",
+      engineThinkingBody: "Your move leaves the recorded lines. KataGo is choosing the reply.",
+      engineModeTitle: "Playing against KataGo",
+      engineModeBody: "You have left the stored lines. KataGo is now taking the other side.",
+      engineModeHint: "Two consecutive passes end the game; Resign ends it immediately. Undo or Next problem also leaves this engine game.",
+      pass: "Pass",
+      resign: "Resign",
+      enginePassedTitle: "KataGo passed",
+      enginePassedBody: "Pass to finish the game, or keep playing.",
+      engineScoringTitle: "Scoring the final position\u2026",
+      engineScoringBody: "Both sides have passed. KataGo is counting the result.",
+      engineWin: "You win!",
+      engineLose: "KataGo wins",
+      engineDraw: "Draw",
+      engineBothPassed: "Both sides passed.",
+      engineFinalScore: "Final score: {score}.",
+      engineDeadRemoved: "Dead stones removed: {n}.",
+      engineResigned: "KataGo resigned.",
+      engineUserResigned: "You resigned.",
+      engineGameOverChip: "Game over",
+      engineTurnedOff: "KataGo is turned off. Turn it on in Settings, or undo the engine game.",
+      engineErrorTitle: "KataGo could not reply",
+      engineError: "KataGo error: {msg}",
+      engineOutsideCrop: "KataGo plays on the cropped board \u2014 play inside the crop.",
+      reportBlack: "Black",
+      reportWhite: "White",
       editorNew: "New puzzle",
       editorTitle: "Puzzle editor",
       editorSubtitle: "Black to play \xB7 19\xD719",
@@ -2387,6 +2768,12 @@
       perfNoRecent: "\u8FD8\u6CA1\u6709\u8BC4\u4EF7\u8BB0\u5F55\u2014\u2014\u89E3\u5B8C\u4E00\u9898\u5E76\u9009\u62E9\u638C\u63E1\u7A0B\u5EA6\u540E\u5C31\u4F1A\u5F00\u59CB\u8BB0\u5F55\u3002",
       perfNoTime: "\u2014",
       perfNote: "\u300C\u4E00\u6B21\u7B54\u5BF9\u300D= \u6CA1\u6709\u4E0B\u9519\u3001\u6CA1\u6709\u7528\u63D0\u793A\u3001\u6CA1\u6709\u770B\u7B54\u6848\u3002\u7528\u65F6\u4ECE\u9898\u76EE\u51FA\u73B0\u7B97\u5230\u89E3\u51FA\uFF08\u6700\u591A\u8BA1 30 \u5206\u949F\uFF09\uFF0C\u5E73\u5747\u7528\u65F6\u4E0D\u542B\u770B\u7B54\u6848\u7684\u9898\u3002",
+      leaderboard: "\u6392\u884C\u699C",
+      leaderboardSub: "\u672C\u673A\u4E0A\u7684\u6240\u6709\u68CB\u53CB\uFF0C\u6309\u5168\u90E8\u9898\u5E93\u6BD4\u8F83\u6210\u7EE9\u3002",
+      leaderboardRank: "\u6392\u540D",
+      leaderboardPlayer: "\u68CB\u53CB",
+      leaderboardSolved: "\u5DF2\u89E3\u51B3",
+      leaderboardNote: "\u6309\u5DF2\u89E3\u51B3\u7684\u4E0D\u540C\u9898\u76EE\u6570\uFF08\u9898\u5E93\u5171 {total} \u9898\uFF09\u6392\u540D\uFF1B\u5E76\u5217\u65F6\u4F9D\u6B21\u6BD4\u8F83\uFF1A\u4E00\u6B21\u7B54\u5BF9\u7387\u66F4\u9AD8 \u2192 \u5F53\u524D\u8FDE\u7EED\u5929\u6570\u66F4\u957F \u2192 \u7EC3\u4E60\u6B21\u6570\u66F4\u591A\u3002\u4EC5\u7EDF\u8BA1\u5DF2\u8BC4\u4EF7\u7684\u9898\u76EE\u3002",
       secShort: "{n} \u79D2",
       minShort: "{n} \u5206",
       cleanTag: "\u4E00\u6B21\u7B54\u5BF9",
@@ -2403,6 +2790,65 @@
       currentUserLabel: "\u5F53\u524D\u7528\u6237",
       footerNote: "\u5B66\u4E60\u8FDB\u5EA6\u4E0D\u4F1A\u79BB\u5F00\u4F60\u7684\u6D4F\u89C8\u5668\u3002",
       footerCredit: "\u9898\u76EE\uFF1AGo Game Guru \xB7 CC BY-NC-SA 4.0",
+      reportBoard: "\u68CB\u76D8\u62A5\u544A",
+      reportCropSize: "\u88C1\u526A\u68CB\u76D8\u5927\u5C0F",
+      reportSgfLabel: "\u521D\u59CB\u5C40\u9762 SGF\uFF08\u88C1\u526A\u89C6\u56FE\uFF09",
+      reportGtpLabel: "GTP \u63A7\u5236\u53F0",
+      reportGtpEmpty: "\u6682\u65E0 GTP \u6D88\u606F\u3002",
+      reportAttacker: "\u653B\u51FB\u65B9",
+      reportDefender: "\u9632\u5B88\u65B9",
+      reportRoleUnclear: "\u4E0D\u6E05\u695A",
+      roleBlack: "\u9ED1",
+      roleWhite: "\u767D",
+      reportRoleBasisPrompt: "\u6839\u636E\u9898\u76EE\u6587\u5B57\u63A8\u65AD",
+      reportRoleBasisComments: "\u6839\u636E\u89E3\u7B54\u6CE8\u91CA\u63A8\u65AD",
+      reportRoleBasisSetup: "\u6309\u521D\u59CB\u68CB\u5B50\u6570\u91CF\u7C97\u7565\u731C\u6D4B",
+      reportRoleBasisUnclear: "\u4FE1\u606F\u4E0D\u8DB3\uFF0C\u65E0\u6CD5\u5224\u65AD",
+      engineSection: "KataGo \u5F15\u64CE",
+      engineOnBadge: "KataGo \u5F00",
+      engineOnBadgeTitle: "KataGo \u5F15\u64CE\u5DF2\u5F00\u542F\u2014\u2014\u6253\u5F00\u8BBE\u7F6E",
+      engineYourTurn: "\u8F6E\u5230\u4F60\uFF08{side}\uFF09",
+      engineThinkingTurn: "KataGo\uFF08{side}\uFF09\u601D\u8003\u4E2D\u2026",
+      engineEnable: "\u5F53\u6211\u7684\u7740\u6CD5\u8D70\u51FA\u9898\u76EE\u8BB0\u5F55\u7684\u53D8\u5316\u65F6\uFF0C\u7531 KataGo \u63A5\u624B\u4E0B\u68CB",
+      engineOn: "\u5F00",
+      engineOff: "\u5173",
+      engineEnableHint: "\u5F00\u542F\u540E\uFF0C\u53EA\u6709\u8D70\u51FA SGF \u53D8\u5316\u6811\u7684\u7740\u6CD5\u624D\u4EA4\u7ED9 KataGo \u4EE3\u8868\u53E6\u4E00\u65B9\u843D\u5B50\uFF1B\u8BB0\u5F55\u7684\u6B63\u89E3\u7EBF\u4E0E\u9519\u8BEF\u9A73\u7740\u7EBF\u4ECD\u6309 SGF \u6D41\u7A0B\u8D70\u3002\u5F15\u64CE\u4E0D\u53EF\u7528\u6216\u8BF7\u6C42\u5931\u8D25\u65F6\uFF0C\u4ECD\u6309\u666E\u901A\u9519\u8BEF\u7740\u6CD5\u53CD\u9988\u5904\u7406\u3002",
+      enginePath: "KataGo \u53EF\u6267\u884C\u6587\u4EF6",
+      engineModel: "\u6A21\u578B\u6587\u4EF6\uFF08.bin.gz\uFF09",
+      engineConfig: "GTP \u914D\u7F6E\u6587\u4EF6",
+      engineVisits: "\u6BCF\u624B\u8BBF\u95EE\u6B21\u6570",
+      engineStatusIdle: "\u5F15\u64CE\u72B6\u6001\uFF1A\u5C1A\u672A\u68C0\u67E5",
+      engineStatusChecking: "\u6B63\u5728\u68C0\u67E5 KataGo\u2026",
+      engineStatusAvailable: "\u5DF2\u627E\u5230 KataGo\u2014\u2014\u9996\u6B21\u9700\u8981\u65F6\u542F\u52A8",
+      engineStatusUnavailable: "KataGo \u4E0D\u53EF\u7528\uFF1A{detail}",
+      engineNotDetected: "\u65E0\u6CD5\u8FDE\u63A5\u672C\u5730\u5F15\u64CE\u670D\u52A1",
+      engineDefaultsNote: "\u8FD9\u662F\u672C\u673A\u7684\u9ED8\u8BA4\u8DEF\u5F84\uFF1B\u6362\u4E00\u53F0\u673A\u5668\u65F6\u8BF7\u4FEE\u6539\u3002",
+      engineThinkingTitle: "KataGo \u6B63\u5728\u601D\u8003\u2026",
+      engineThinkingBody: "\u4F60\u7684\u7740\u6CD5\u8D70\u51FA\u4E86\u9898\u76EE\u8BB0\u5F55\u7684\u53D8\u5316\uFF0CKataGo \u6B63\u5728\u4E3A\u53E6\u4E00\u65B9\u9009\u62E9\u5E94\u624B\u3002",
+      engineModeTitle: "\u6B63\u5728\u4E0E KataGo \u5BF9\u5F08",
+      engineModeBody: "\u5C40\u9762\u5DF2\u7ECF\u79BB\u5F00\u9898\u76EE\u5206\u652F\uFF0C\u73B0\u5728\u7531 KataGo \u4EE3\u8868\u53E6\u4E00\u65B9\u843D\u5B50\u3002",
+      engineModeHint: "\u53CC\u65B9\u8FDE\u7EED\u505C\u4E00\u624B\u5373\u7EC8\u5C40\uFF1B\u8BA4\u8F93\u4F1A\u7ACB\u5373\u7ED3\u675F\u3002\u64A4\u9500\u6216\u201C\u4E0B\u4E00\u9898\u201D\u4E5F\u53EF\u79BB\u5F00\u8FD9\u76D8\u5F15\u64CE\u5BF9\u5C40\u3002",
+      pass: "\u505C\u4E00\u624B",
+      resign: "\u8BA4\u8F93",
+      enginePassedTitle: "KataGo \u505C\u4E00\u624B",
+      enginePassedBody: "\u518D\u505C\u4E00\u624B\u5373\u53EF\u7EC8\u5C40\uFF0C\u4E5F\u53EF\u4EE5\u7EE7\u7EED\u843D\u5B50\u3002",
+      engineScoringTitle: "\u6B63\u5728\u8BA1\u7B97\u7EC8\u5C40\u2026",
+      engineScoringBody: "\u53CC\u65B9\u90FD\u5DF2\u505C\u4E00\u624B\uFF0CKataGo \u6B63\u5728\u8BA1\u7B97\u7ED3\u679C\u3002",
+      engineWin: "\u4F60\u8D62\u4E86\uFF01",
+      engineLose: "KataGo \u80DC",
+      engineDraw: "\u548C\u68CB",
+      engineBothPassed: "\u53CC\u65B9\u90FD\u505C\u4E00\u624B\u3002",
+      engineFinalScore: "\u7EC8\u5C40\u7ED3\u679C\uFF1A{score}\u3002",
+      engineDeadRemoved: "\u5DF2\u79FB\u9664\u6B7B\u5B50\uFF1A{n} \u679A\u3002",
+      engineResigned: "KataGo \u8BA4\u8F93\u3002",
+      engineUserResigned: "\u4F60\u8BA4\u8F93\u4E86\u3002",
+      engineGameOverChip: "\u7EC8\u5C40",
+      engineTurnedOff: "KataGo \u5DF2\u5173\u95ED\u3002\u8BF7\u5728\u8BBE\u7F6E\u4E2D\u5F00\u542F\uFF0C\u6216\u64A4\u9500\u8FD9\u76D8\u5F15\u64CE\u5BF9\u5C40\u3002",
+      engineErrorTitle: "KataGo \u672A\u80FD\u5E94\u624B",
+      engineError: "KataGo \u51FA\u9519\uFF1A{msg}",
+      engineOutsideCrop: "KataGo \u5728\u88C1\u526A\u540E\u7684\u68CB\u76D8\u4E0A\u4E0B\u68CB\u2014\u2014\u8BF7\u843D\u5728\u88C1\u526A\u8303\u56F4\u5185\u3002",
+      reportBlack: "\u9ED1\u5B50",
+      reportWhite: "\u767D\u5B50",
       editorNew: "\u65B0\u5EFA\u9898\u76EE",
       editorTitle: "\u9898\u76EE\u7F16\u8F91\u5668",
       editorSubtitle: "\u9ED1\u5148 \xB7 19\xD719",
@@ -2869,7 +3315,102 @@
 
   // src/version.js
   var APP_NAME = "Tsumego Trainer";
-  var APP_VERSION = "0.3.0";
+  var APP_VERSION = "0.3.5";
+
+  // src/role-inference.js
+  var WORD = { B: "black", W: "white" };
+  var OTHER = { B: "W", W: "B" };
+  var COLORS = ["B", "W"];
+  var normalize = (text) => String(text || "").replace(/[’‘]/g, "'").replace(/\s+/g, " ").toLowerCase();
+  var AUX = "(?:\\s+(?:is|are|was|were|will|would|could|can|cannot|can't|may|might|must|should|shall|has|have|had|be|been|being|still|already|eventually|also|just|likely|probably|surely|soon|later|to))*";
+  var PROMPT_OUTCOMES = "live|lives|living|alive|survive|survives|survived|escape|escapes|escaped|connect|connects|connected|defend|defends|defended|save|saves|saved|dead|dies|died|captured|can't live|cannot live|can't escape|cannot escape";
+  var COMMENT_OUTCOMES = "dead|dies|died|alive|lives|living|captured|can't live|cannot live|can't escape|cannot escape|survive|survives|survived|escape|escapes|escaped|would be dead";
+  function colorOutcomeCue(text, color, outcomes) {
+    const w = WORD[color];
+    const noun = "(?:\\s+(?:outside\\s+)?(?:stones?|groups?))?";
+    return new RegExp(`\\b${w}(?:'s)?${noun}${AUX}\\s+(?:${outcomes})\\b`).test(text);
+  }
+  function cleanPrompt(text) {
+    return normalize(text).replace(/https?:\/\/\S+/g, " ").replace(/\b(?:black|white)\s+to\s+play\b\.?/g, " ").replace(/\s+/g, " ").trim();
+  }
+  function successComments(puzzle) {
+    const out = [];
+    const seen = /* @__PURE__ */ new Set();
+    const root = puzzle.root;
+    if (!root) return out;
+    (function walk(node) {
+      if (!node || seen.has(node)) return;
+      seen.add(node);
+      const meta = puzzle.meta && typeof puzzle.meta.get === "function" ? puzzle.meta.get(node) : null;
+      if (meta && meta.cls === "success") {
+        const text = String(meta.comment || "").replace(/^(?:this is\s+also\s+correct|also\s+correct|correct)\b[\s.,:;!-]*/i, "").trim();
+        if (text) out.push(text);
+      }
+      for (const child of node.children || []) walk(child);
+    })(root);
+    return out;
+  }
+  function promptDefenderCues(prompt, toPlay) {
+    const t2 = prompt;
+    const defs = /* @__PURE__ */ new Set();
+    if (!t2) return defs;
+    for (const c of COLORS) {
+      const w = WORD[c];
+      const o = OTHER[c];
+      if (colorOutcomeCue(t2, c, PROMPT_OUTCOMES)) defs.add(c);
+      if (new RegExp(`\\b(?:capture|kill|attack)\\b[^.]{0,40}\\b${w}\\b`).test(t2)) defs.add(c);
+      if (new RegExp(`\\bprevent\\s+${w}\\s+from\\b`).test(t2)) defs.add(o);
+      if (new RegExp(`\\bseparate\\s+${w}(?:'s)?\\b`).test(t2)) defs.add(c);
+    }
+    if (!defs.size) {
+      if (/\b(?:capture|kill|attack)\b/.test(t2)) defs.add(OTHER[toPlay]);
+      else if (/\b(?:live|lives|alive|survive|escape|connect|defend|save)\b/.test(t2)) defs.add(toPlay);
+    }
+    return defs;
+  }
+  function commentDefenderCues(comments) {
+    const t2 = normalize(comments.join(" . "));
+    const defs = /* @__PURE__ */ new Set();
+    if (!t2) return defs;
+    for (const c of COLORS) {
+      const w = WORD[c];
+      if (colorOutcomeCue(t2, c, COMMENT_OUTCOMES)) defs.add(c);
+    }
+    return defs;
+  }
+  function inferRoles(puzzle) {
+    const toPlay = puzzle && puzzle.toPlay === "W" ? "W" : "B";
+    const promptSet = promptDefenderCues(cleanPrompt(puzzle && puzzle.prompt), toPlay);
+    if (promptSet.size === 1) {
+      const defender = [...promptSet][0];
+      return { attacker: OTHER[defender], defender, basis: "prompt" };
+    }
+    const commentSet = commentDefenderCues(successComments(puzzle || {}));
+    if (commentSet.size === 1) {
+      const defender = [...commentSet][0];
+      return { attacker: OTHER[defender], defender, basis: "comments" };
+    }
+    let black = 0;
+    let white = 0;
+    for (const stone of puzzle && puzzle.setup || []) {
+      if (stone.color === "B") black += 1;
+      else if (stone.color === "W") white += 1;
+    }
+    if (black !== white) {
+      const defender = black > white ? "W" : "B";
+      return { attacker: OTHER[defender], defender, basis: "setup" };
+    }
+    return { attacker: null, defender: null, basis: "unclear" };
+  }
+
+  // src/komi.js
+  function komiForCrop(cols, rows) {
+    return Math.ceil(cols * rows / 2 + 0.5);
+  }
+  function signedKomiForCrop(cols, rows, defender) {
+    const komi = komiForCrop(cols, rows);
+    return defender === "B" ? -komi : komi;
+  }
 
   // src/collection-core.js
   var import_go_board2 = __toESM(require_main3(), 1);
@@ -3662,8 +4203,16 @@ ${oldText}`];
     // author-mode state + UI fields, see openEditor()
     editorGeom: null,
     editorBoard: null,
-    importState: null
+    importState: null,
     // in-app SGF collection import dialog state, see openImportDialog()
+    engineThinking: false,
+    // a KataGo genmove request is pending
+    engineRequestToken: null,
+    // invalidates late engine replies after undo/next/new game
+    engineStatus: { state: "idle", detail: "" },
+    // Settings availability display
+    engineStatusTimer: null,
+    engineStatusToken: null
   };
   function esc(v) {
     return String(v ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]);
@@ -3703,6 +4252,69 @@ ${oldText}`];
       ...problemSetGroups().map((g) => `<option value="${esc(g.id)}"${value === g.id ? " selected" : ""}>${esc(g.title)} (${g.count})</option>`)
     ].join("");
   }
+  function engineSettings() {
+    return app.store && app.store.settings && app.store.settings.engine || {};
+  }
+  function engineEnabled() {
+    return !!(app.store && app.store.settings && app.store.settings.engine && app.store.settings.engine.enabled);
+  }
+  function engineRequestConfig() {
+    const e = engineSettings();
+    const mv = Math.trunc(Number(e.maxVisits));
+    return {
+      path: String(e.path || ""),
+      model: String(e.model || ""),
+      config: String(e.config || ""),
+      maxVisits: Number.isFinite(mv) && mv >= 1 ? Math.min(mv, 1e5) : 100
+    };
+  }
+  function engineStatusText() {
+    const st = app.engineStatus || { state: "idle", detail: "" };
+    if (st.state === "checking") return t("engineStatusChecking");
+    if (st.state === "available") return t("engineStatusAvailable");
+    if (st.state === "unavailable") return t("engineStatusUnavailable", { detail: st.detail || t("engineNotDetected") });
+    return t("engineStatusIdle");
+  }
+  function updateEngineStatusDom() {
+    const el = document.querySelector("[data-engine-status]");
+    if (!el) return;
+    el.textContent = engineStatusText();
+    el.dataset.state = app.engineStatus && app.engineStatus.state || "idle";
+  }
+  async function checkEngineStatus() {
+    const token = {};
+    app.engineStatusToken = token;
+    app.engineStatus = { state: "checking", detail: "" };
+    updateEngineStatusDom();
+    try {
+      const r = await fetch("__engine/status", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...engineRequestConfig(), enabled: engineEnabled() })
+      });
+      const body = await r.json().catch(() => null);
+      if (app.engineStatusToken !== token) return;
+      if (r.ok && body && body.ok) {
+        if (body.available) app.engineStatus = { state: "available", detail: "" };
+        else app.engineStatus = {
+          state: "unavailable",
+          detail: (body.missing && body.missing.length ? body.missing.join(", ") : body.error) || ""
+        };
+      } else {
+        app.engineStatus = { state: "unavailable", detail: body && body.error || `HTTP ${r.status}` };
+      }
+    } catch (e) {
+      if (app.engineStatusToken === token) app.engineStatus = { state: "unavailable", detail: t("engineNotDetected") };
+    }
+    updateEngineStatusDom();
+  }
+  function scheduleEngineStatusCheck(delay = 500) {
+    clearTimeout(app.engineStatusTimer);
+    app.engineStatusTimer = setTimeout(() => {
+      app.engineStatusTimer = null;
+      checkEngineStatus();
+    }, delay);
+  }
   var ratingKey = (r) => r[0].toUpperCase() + r.slice(1);
   function initialOf(name) {
     const chars = Array.from(String(name || "").trim());
@@ -3727,9 +4339,12 @@ ${oldText}`];
     eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.6"/>',
     undo: '<path d="M4 9h10a5 5 0 0 1 0 10H9"/><path d="M8 5 4 9l4 4"/>',
     skip: '<path d="M5 5l9 7-9 7V5z"/><path d="M18 5v14"/>',
+    pass: '<path d="M5 12h14"/><path d="M15 8l4 4-4 4"/>',
+    flag: '<path d="M5 21V4M5 5h13l-2 4 2 4H5"/>',
     refresh: '<path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20 4v7h-7"/>',
     pencil: '<path d="M4 20h4L19.5 8.5a2 2 0 0 0 0-2.8l-1.2-1.2a2 2 0 0 0-2.8 0L4 16v4z"/><path d="M13.5 6.5l4 4"/>',
-    trash: '<path d="M4 7h16M9 7V4.5h6V7M6 7l1 13h10l1-13M10 11v5M14 11v5"/>'
+    trash: '<path d="M4 7h16M9 7V4.5h6V7M6 7l1 13h10l1-13M10 11v5M14 11v5"/>',
+    trophy: '<path d="M8 21h8M12 17v4M7 4h10v4a5 5 0 0 1-10 0V4zM7 6H4v1a3 3 0 0 0 3 3M17 6h3v1a3 3 0 0 1-3 3"/>'
   };
   function icon(name, size = 18) {
     return `<svg class="ic" viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ""}</svg>`;
@@ -4018,6 +4633,7 @@ ${oldText}`];
     };
   }
   function startNext() {
+    cancelEngineWait();
     const id = nextCardId();
     if (id) {
       startCard(id);
@@ -4034,6 +4650,7 @@ ${oldText}`];
   }
   function startCard(id) {
     if (!PROBLEM_BY_ID.has(id)) return;
+    cancelEngineWait();
     app.skipped.delete(id);
     app.currentId = id;
     app.session = new PuzzleSession(getPuzzle(id));
@@ -4080,7 +4697,7 @@ ${oldText}`];
   }
   function doHint() {
     const s = app.session;
-    if (!s) return;
+    if (!s || app.engineThinking) return;
     if (app.hint) {
       app.hintVisible = !app.hintVisible;
       render();
@@ -4097,7 +4714,7 @@ ${oldText}`];
   }
   function doReveal() {
     const s = app.session;
-    if (!s) return;
+    if (!s || app.engineThinking) return;
     const r = s.reveal();
     if (!r) return;
     app.hint = null;
@@ -4109,9 +4726,13 @@ ${oldText}`];
   function doUndo() {
     const s = app.session;
     if (!s) return;
+    const pending = cancelEngineWait();
     if (s.undo()) {
       app.hint = null;
       app.wrongGuess = null;
+      app.feedback = null;
+      render();
+    } else if (pending) {
       app.feedback = null;
       render();
     }
@@ -4119,6 +4740,7 @@ ${oldText}`];
   function doRetry() {
     const s = app.session;
     if (!s) return;
+    cancelEngineWait();
     if (s.retry()) {
       app.hint = null;
       app.wrongGuess = null;
@@ -4141,17 +4763,25 @@ ${oldText}`];
     app.roundDone.clear();
     startNext();
   }
-  function handleBoardPoint(x, y) {
-    const s = app.session;
-    if (!s || app.modal) return;
-    const [ox, oy] = inversePoint(app.form, x, y, s.puzzle.size);
-    const res = s.tryMove(ox, oy);
+  function cancelEngineWait() {
+    const had = !!(app.engineThinking || app.engineRequestToken);
+    app.engineThinking = false;
+    app.engineRequestToken = null;
+    return had;
+  }
+  function handleMoveResult(s, x, y, res) {
     switch (res.type) {
       case "ignored":
         return;
       case "illegal":
         app.hint = null;
         app.feedback = { kind: "illegal", reason: res.reason || "" };
+        render();
+        return;
+      case "wrong-line":
+        app.hint = null;
+        app.wrongGuess = null;
+        app.feedback = null;
         render();
         return;
       case "wrong": {
@@ -4190,6 +4820,287 @@ ${oldText}`];
         return;
     }
   }
+  function buildEnginePosition(s, geom, extraMoves = []) {
+    const moves = [];
+    const add = (mv) => {
+      if (!mv) return;
+      if (mv.pass) {
+        moves.push({ color: mv.color, pass: true });
+        return;
+      }
+      const [mx, my] = transformPoint(app.form, mv.x, mv.y, s.puzzle.size);
+      moves.push({ color: mv.color, x: mx - geom.x0, y: my - geom.y0 });
+    };
+    for (const h of s.history) add(h.move);
+    for (const mv of extraMoves) add(mv);
+    return { sgfText: buildInitialCropSgf(s.puzzle, geom, inferRoles(s.puzzle)), moves };
+  }
+  async function postEngineJson(path, body) {
+    const r = await fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    });
+    let data = null;
+    try {
+      data = await r.json();
+    } catch (e) {
+    }
+    if (!r.ok || !data || !data.ok) {
+      const err = new Error(data && data.error || `HTTP ${r.status}`);
+      if (data && Array.isArray(data.gtpLog)) err.gtpLog = data.gtpLog;
+      throw err;
+    }
+    return data;
+  }
+  function setGtpLog(s, log) {
+    if (!s) return;
+    if (Array.isArray(log)) s.gtpLog = log.join("\n");
+    else if (typeof log === "string") s.gtpLog = log;
+    if (s.gtpLog.length > 24e3) s.gtpLog = s.gtpLog.slice(-24e3);
+  }
+  function beginEngineWait(feedbackKind) {
+    const token = {};
+    app.engineThinking = true;
+    app.engineRequestToken = token;
+    app.feedback = { kind: feedbackKind };
+    app.hint = null;
+    app.wrongGuess = null;
+    render();
+    return token;
+  }
+  function runEngineMoveRequest({ s, geom, snapshot, payload, engineColor, fallback }) {
+    const token = beginEngineWait("engineThinking");
+    postEngineJson("__engine/move", { ...engineRequestConfig(), ...payload, color: engineColor }).then((result) => {
+      if (app.engineRequestToken !== token || app.session !== s) return;
+      setGtpLog(s, result.gtpLog);
+      if (result.resign) {
+        app.engineRequestToken = null;
+        app.engineThinking = false;
+        s.recordEngineResult({ winner: "user", reason: "engine-resign" });
+        app.feedback = null;
+        app.hint = null;
+        app.wrongGuess = null;
+        render();
+        return;
+      }
+      app.engineRequestToken = null;
+      app.engineThinking = false;
+      let engineMove;
+      if (result.pass) {
+        engineMove = { color: engineColor, pass: true };
+      } else {
+        const [edx, edy] = [geom.x0 + result.x, geom.y0 + result.y];
+        const [eox, eoy] = inversePoint(app.form, edx, edy, s.puzzle.size);
+        engineMove = { color: engineColor, x: eox, y: eoy };
+      }
+      const applied = s.applyEngineReply(engineMove);
+      if (!applied.ok) {
+        s.restoreTurnSnapshot(snapshot);
+        app.feedback = {
+          kind: "engineError",
+          message: applied.phase === "engine" ? "KataGo returned an illegal move" : applied.reason || "invalid move"
+        };
+        render();
+        return;
+      }
+      if (s.consecutivePasses() >= 2) {
+        requestEngineScore(s, geom, snapshot);
+        return;
+      }
+      app.feedback = result.pass ? { kind: "enginePassed" } : null;
+      app.hint = null;
+      app.wrongGuess = null;
+      render();
+    }).catch((err) => {
+      if (app.engineRequestToken !== token || app.session !== s) return;
+      app.engineRequestToken = null;
+      app.engineThinking = false;
+      const message = String(err && err.message || err || "");
+      s.restoreTurnSnapshot(snapshot);
+      setGtpLog(s, err && err.gtpLog);
+      if (s.engineActive) {
+        app.feedback = { kind: "engineError", message };
+        render();
+        return;
+      }
+      if (typeof fallback === "function") fallback(message);
+      else {
+        app.feedback = { kind: "engineError", message };
+        render();
+      }
+    });
+  }
+  function requestEngineTurn(s, probe, ox, oy, x, y, geom) {
+    const [dx, dy] = transformPoint(app.form, ox, oy, s.puzzle.size);
+    if (dx < geom.x0 || dx >= geom.x0 + geom.cols || dy < geom.y0 || dy >= geom.y0 + geom.rows) {
+      showToast(t("engineOutsideCrop"));
+      return;
+    }
+    const engineColor = probe.color === "B" ? "W" : "B";
+    let payload;
+    try {
+      payload = buildEnginePosition(s, geom, [{ color: probe.color, x: ox, y: oy }]);
+    } catch (e) {
+      showToast(t("engineError", { msg: String(e && e.message || e) }));
+      return;
+    }
+    const snapshot = s.takeTurnSnapshot();
+    const userApplied = s.applyEngineUserMove(ox, oy);
+    if (!userApplied.ok) {
+      showToast(t("engineError", { msg: userApplied.reason || "invalid move" }));
+      return;
+    }
+    runEngineMoveRequest({
+      s,
+      geom,
+      snapshot,
+      payload,
+      engineColor,
+      fallback: () => {
+        handleMoveResult(s, x, y, s.tryMove(ox, oy));
+      }
+    });
+  }
+  function removeDeadStonesFromScore(s, geom, ownership) {
+    if (!Array.isArray(ownership)) return 0;
+    const points = [];
+    const size = s.puzzle.size;
+    for (let y = 0; y < size; y += 1) {
+      for (let x = 0; x < size; x += 1) {
+        const sign = s.board.get([x, y]);
+        if (!sign) continue;
+        const [dx, dy] = transformPoint(app.form, x, y, size);
+        const lx = dx - geom.x0;
+        const ly = dy - geom.y0;
+        if (lx < 0 || ly < 0 || ly >= ownership.length || lx >= ownership[ly].length) continue;
+        const white = ownership[ly][lx];
+        if (sign === 1 && white > 0.5 || sign === -1 && white < 0.5) points.push({ x, y });
+      }
+    }
+    return s.removeDeadStones(points);
+  }
+  function requestEngineScore(s, geom, snapshot) {
+    let payload;
+    try {
+      payload = buildEnginePosition(s, geom);
+    } catch (e) {
+      if (snapshot) s.restoreTurnSnapshot(snapshot);
+      app.feedback = { kind: "engineError", message: String(e && e.message || e) };
+      render();
+      return;
+    }
+    const token = beginEngineWait("engineScoring");
+    postEngineJson("__engine/score", { ...engineRequestConfig(), ...payload }).then((result) => {
+      if (app.engineRequestToken !== token || app.session !== s) return;
+      app.engineRequestToken = null;
+      app.engineThinking = false;
+      setGtpLog(s, result.gtpLog);
+      const userColor2 = s.puzzle.toPlay;
+      const winner = result.winnerColor ? result.winnerColor === userColor2 ? "user" : "engine" : "draw";
+      const recorded = s.recordEngineResult({
+        winner,
+        reason: "passes",
+        score: result.score || "",
+        winnerColor: result.winnerColor || null,
+        margin: result.margin
+      });
+      if (!recorded.ok) {
+        if (snapshot) s.restoreTurnSnapshot(snapshot);
+        app.feedback = { kind: "engineError", message: recorded.reason || "invalid result" };
+        render();
+        return;
+      }
+      removeDeadStonesFromScore(s, geom, result.ownership);
+      app.feedback = null;
+      app.hint = null;
+      app.wrongGuess = null;
+      render();
+    }).catch((err) => {
+      if (app.engineRequestToken !== token || app.session !== s) return;
+      app.engineRequestToken = null;
+      app.engineThinking = false;
+      if (snapshot) s.restoreTurnSnapshot(snapshot);
+      setGtpLog(s, err && err.gtpLog);
+      app.feedback = { kind: "engineError", message: String(err && err.message || err || "") };
+      render();
+    });
+  }
+  function doPass() {
+    const s = app.session;
+    if (!s || app.modal || app.engineThinking || !engineEnabled()) return;
+    if (!s.engineActive || s.engineGameOver) return;
+    const geom = boardGeometry(s.puzzle, "crop", app.form);
+    const previousPass = s.consecutivePasses() >= 1;
+    const snapshot = s.takeTurnSnapshot();
+    const applied = s.applyEngineUserPass();
+    if (!applied.ok) {
+      showToast(t("engineError", { msg: applied.reason || "invalid pass" }));
+      return;
+    }
+    if (previousPass) {
+      requestEngineScore(s, geom, snapshot);
+      return;
+    }
+    let payload;
+    try {
+      payload = buildEnginePosition(s, geom);
+    } catch (e) {
+      s.restoreTurnSnapshot(snapshot);
+      showToast(t("engineError", { msg: String(e && e.message || e) }));
+      return;
+    }
+    runEngineMoveRequest({
+      s,
+      geom,
+      snapshot,
+      payload,
+      engineColor: s.turn,
+      fallback: null
+    });
+  }
+  function doResign() {
+    const s = app.session;
+    if (!s || app.modal || app.engineThinking || !s.engineActive || s.engineGameOver) return;
+    s.recordEngineResult({ winner: "engine", reason: "user-resign" });
+    app.feedback = null;
+    app.hint = null;
+    app.wrongGuess = null;
+    render();
+  }
+  function handleBoardPoint(x, y) {
+    const s = app.session;
+    if (!s || app.modal || app.engineThinking) return;
+    const [ox, oy] = inversePoint(app.form, x, y, s.puzzle.size);
+    if (engineEnabled()) {
+      if (s.engineActive) {
+        const probe2 = s.probeUserMove(ox, oy);
+        if (!probe2.ok) {
+          if (probe2.type === "illegal") {
+            app.hint = null;
+            app.feedback = { kind: "illegal", reason: probe2.reason || "" };
+            render();
+          }
+          return;
+        }
+        requestEngineTurn(s, probe2, ox, oy, x, y, boardGeometry(s.puzzle, "crop", app.form));
+        return;
+      }
+      const probe = s.probeUserMove(ox, oy);
+      if (probe.ok && !probe.inTree) {
+        const geom = boardGeometry(s.puzzle, "crop", app.form);
+        const [dx, dy] = transformPoint(app.form, ox, oy, s.puzzle.size);
+        if (dx >= geom.x0 && dx < geom.x0 + geom.cols && dy >= geom.y0 && dy < geom.y0 + geom.rows) {
+          requestEngineTurn(s, probe, ox, oy, x, y, geom);
+          return;
+        }
+      }
+    } else if (s.engineActive) {
+      showToast(t("engineTurnedOff"));
+      return;
+    }
+    handleMoveResult(s, x, y, s.tryMove(ox, oy));
+  }
   function showToast(text) {
     const token = {};
     app.toast = { text, token };
@@ -4197,7 +5108,8 @@ ${oldText}`];
     setTimeout(() => {
       if (app.toast && app.toast.token === token) {
         app.toast = null;
-        render();
+        const el = appEl && appEl.querySelector(".toast");
+        if (el) el.remove();
       }
     }, 2600);
   }
@@ -4219,6 +5131,7 @@ ${oldText}`];
     }
   }
   function resetUIForSwitch() {
+    cancelEngineWait();
     app.skipped.clear();
     app.roundDone.clear();
     app.currentId = null;
@@ -4372,7 +5285,9 @@ ${oldText}`];
       <svg class="chev" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
     </button>
     <div class="top-actions">
+      ${engineEnabled() ? `<button type="button" class="engine-on-badge" data-action="open-settings" title="${esc(t("engineOnBadgeTitle"))}" aria-label="${esc(t("engineOnBadgeTitle"))}"><span class="engine-on-dot" aria-hidden="true"></span>${esc(t("engineOnBadge"))}</button>` : ""}
       <button class="btn ghost" data-action="open-deck" aria-label="${esc(t("library"))}">${icon("grid")}<span>${esc(t("library"))}</span></button>
+      <button class="btn ghost" data-action="open-leaderboard" aria-label="${esc(t("leaderboard"))}">${icon("trophy")}<span>${esc(t("leaderboard"))}</span></button>
       <div class="view-switch lang-switch" role="group" aria-label="${esc(t("setLanguage"))}">
         <button class="view-option${lang() === "zh" ? " is-active" : ""}" data-action="set-main-language" data-lang="zh" aria-pressed="${lang() === "zh"}" title="${esc(t("setLanguage"))}" lang="zh-CN">\u4E2D\u6587</button>
         <button class="view-option${lang() === "en" ? " is-active" : ""}" data-action="set-main-language" data-lang="en" aria-pressed="${lang() === "en"}" title="${esc(t("setLanguage"))}" lang="en">EN</button>
@@ -4446,6 +5361,32 @@ ${oldText}`];
       <div class="fb-mark" aria-hidden="true">${mark}</div>
       <div class="fb-content"><div class="fb-title">${esc(title)}</div>${body ? `<p class="fb-body">${esc(body)}</p>` : ""}${extra}</div>
     </section>`;
+    if (s.engineResult) {
+      const r = s.engineResult;
+      let kind = "info";
+      let mark = "\xBD";
+      let title = t("engineDraw");
+      if (r.winner === "user") {
+        kind = "ok";
+        mark = "\u2713";
+        title = t("engineWin");
+      } else if (r.winner === "engine") {
+        kind = "bad";
+        mark = "\u2717";
+        title = t("engineLose");
+      }
+      let body = "";
+      if (r.reason === "passes") {
+        body = t("engineBothPassed");
+        if (r.score) body += " " + t("engineFinalScore", { score: r.score });
+      } else if (r.reason === "engine-resign") {
+        body = t("engineResigned");
+      } else if (r.reason === "user-resign") {
+        body = t("engineUserResigned");
+      }
+      if (r.deadRemoved) body += " " + t("engineDeadRemoved", { n: r.deadRemoved });
+      return card(kind, mark, title, body);
+    }
     switch (fb.kind) {
       case "correct":
         return card("ok", "\u2713", t("correctShort"), "");
@@ -4455,6 +5396,14 @@ ${oldText}`];
         return card("info", "\u25CE", t("solvedByReveal"), t("revealedNote") + (s.answerCaptures > 0 ? ` ${t("answerTotalCaptures", { n: s.answerCaptures })}` : ""), quote(fb.comment));
       case "hint":
         return card("info", "?", t("hintUsed"), "");
+      case "engineThinking":
+        return card("info", "\u2026", t("engineThinkingTitle"), t("engineThinkingBody"));
+      case "engineScoring":
+        return card("info", "\u2026", t("engineScoringTitle"), t("engineScoringBody"));
+      case "enginePassed":
+        return card("info", "\u2026", t("enginePassedTitle"), t("enginePassedBody"));
+      case "engineError":
+        return card("bad", "!", t("engineErrorTitle"), t("engineError", { msg: fb.message || "" }));
       case "wrongOff":
         return card("bad", "\u2717", t("wrongOffTree"), "");
       case "refuted":
@@ -4462,6 +5411,7 @@ ${oldText}`];
       case "illegal":
         return card("bad", "!", t("illegal", { reason: illegalReason(fb.reason) }), "");
       default:
+        if (s.engineActive) return card("info", "\u2699", t("engineModeTitle"), t("engineModeBody"));
         return card("idle", puzzle.toPlay === "B" ? "\u25CF" : "\u25CB", side, "");
     }
   }
@@ -4480,7 +5430,7 @@ ${oldText}`];
     const form = app.form;
     const viewMode = app.store.settings.view === "full" ? "full" : "crop";
     const geom = boardGeometry(puzzle, viewMode, form);
-    const interactive = !s.isSolved && !s.isRefuting;
+    const interactive = !s.isSolved && !s.isRefuting && !app.engineThinking && !s.engineGameOver;
     const displayBoard = { signMap: transformSignMap(s.displayBoard.signMap, form, size) };
     const toDisplayMove = (m) => {
       if (!m) return null;
@@ -4499,17 +5449,18 @@ ${oldText}`];
       board: displayBoard,
       geom,
       interactive,
-      lastMove: toDisplayMove(s.lastMove()),
+      lastMove: s.engineGameOver ? null : toDisplayMove(s.lastMove()),
       hint: app.hintVisible ? app.hint : null,
       wrongGuess: app.wrongGuess,
       numbers: boardNumbers
     });
     app.geom = geom;
     app.interactive = interactive;
-    const sideLabel = p.toPlay === "B" ? t("blackToPlay") : t("whiteToPlay");
+    const chipColor = s.engineActive ? s.turn : p.toPlay;
+    const sideLabel = s.engineGameOver ? t("engineGameOverChip") : s.engineActive ? app.engineThinking ? t("engineThinkingTurn", { side: chipColor === "B" ? t("roleBlack") : t("roleWhite") }) : t("engineYourTurn", { side: chipColor === "B" ? t("roleBlack") : t("roleWhite") }) : p.toPlay === "B" ? t("blackToPlay") : t("whiteToPlay");
     return `<section class="board-column">
     <div class="board-top">
-      <div class="turn-chip ${p.toPlay === "B" ? "dark" : "light"}"><span class="stone-dot ${p.toPlay === "B" ? "b" : "w"}"></span>${esc(sideLabel)}</div>
+      <div class="turn-chip ${chipColor === "B" ? "dark" : "light"}"><span class="stone-dot ${chipColor === "B" ? "b" : "w"}"></span>${esc(sideLabel)}</div>
       <div class="board-meta">${esc(p.setTitle)} \xB7 ${esc(p.label)}</div>
     </div>
     <div class="goban" id="board" style="aspect-ratio:${geom.width} / ${geom.height}">${out.svg}</div>
@@ -4521,6 +5472,71 @@ ${oldText}`];
       <span class="kbd-hint">H \xB7 U \xB7 S</span>
     </div>
   </section>`;
+  }
+  function buildInitialCropSgf(puzzle, geom, roles) {
+    const initialMap = Array.from({ length: puzzle.size }, () => new Array(puzzle.size).fill(0));
+    for (const stone of puzzle.setup) initialMap[stone.y][stone.x] = stone.color === "B" ? 1 : -1;
+    const setupMap = transformSignMap(initialMap, app.form, puzzle.size);
+    const ab = [];
+    const aw = [];
+    for (let y = geom.y0; y < geom.y0 + geom.rows; y += 1) {
+      for (let x = geom.x0; x < geom.x0 + geom.cols; x += 1) {
+        const sign = setupMap[y] ? setupMap[y][x] : 0;
+        if (!sign) continue;
+        const code = String.fromCharCode(97 + x - geom.x0) + String.fromCharCode(97 + y - geom.y0);
+        if (sign > 0) ab.push(code);
+        else aw.push(code);
+      }
+    }
+    const sizeLabel = geom.cols === geom.rows ? String(geom.cols) : `${geom.cols}:${geom.rows}`;
+    const komi = signedKomiForCrop(geom.cols, geom.rows, roles.defender);
+    const side = puzzle.toPlay === "W" ? "W" : "B";
+    let sgfText = `(;FF[4]GM[1]CA[UTF-8]SZ[${sizeLabel}]KM[${komi}]PL[${side}]`;
+    if (ab.length) sgfText += `AB[${ab.join("][")}]`;
+    if (aw.length) sgfText += `AW[${aw.join("][")}]`;
+    return sgfText + ")";
+  }
+  function renderBoardReportCard() {
+    const s = app.session;
+    if (!s || app.finished) return "";
+    const puzzle = s.puzzle;
+    const roles = inferRoles(puzzle);
+    const attackerLabel = roles.attacker ? t(roles.attacker === "B" ? "roleBlack" : "roleWhite") : t("reportRoleUnclear");
+    const defenderLabel = roles.defender ? t(roles.defender === "B" ? "roleBlack" : "roleWhite") : t("reportRoleUnclear");
+    const roleBasis = t({
+      prompt: "reportRoleBasisPrompt",
+      comments: "reportRoleBasisComments",
+      setup: "reportRoleBasisSetup",
+      unclear: "reportRoleBasisUnclear"
+    }[roles.basis] || "reportRoleBasisUnclear");
+    const geom = boardGeometry(puzzle, "crop", app.form);
+    const liveMap = transformSignMap(s.displayBoard.signMap, app.form, puzzle.size);
+    let black = 0;
+    let white = 0;
+    for (const row of liveMap) {
+      for (const sign of row) {
+        if (sign > 0) black += 1;
+        else if (sign < 0) white += 1;
+      }
+    }
+    const sgfText = buildInitialCropSgf(puzzle, geom, roles);
+    return `<aside class="board-report" role="note" aria-label="${esc(t("reportBoard"))}">
+    <div class="board-report-head">${esc(t("reportBoard"))}</div>
+    <div class="board-report-row"><span>${esc(t("reportCropSize"))}</span><strong data-report="crop-size">${geom.cols} \xD7 ${geom.rows}</strong></div>
+    <div class="board-report-role-line">
+      <span><span class="board-report-role-label">${esc(t("reportAttacker"))}</span> <strong data-report="attacker">${esc(attackerLabel)}</strong></span>
+      <span><span class="board-report-role-label">${esc(t("reportDefender"))}</span> <strong data-report="defender">${esc(defenderLabel)}</strong></span>
+    </div>
+    <p class="board-report-role-basis" data-report="role-basis">${esc(roleBasis)}</p>
+    <div class="board-report-stones">
+      <span class="board-report-stone"><i class="stone-dot b"></i>${esc(t("reportBlack"))} <strong data-report="black">${black}</strong></span>
+      <span class="board-report-stone"><i class="stone-dot w"></i>${esc(t("reportWhite"))} <strong data-report="white">${white}</strong></span>
+    </div>
+    <label class="board-report-sgf-label" for="board-report-sgf">${esc(t("reportSgfLabel"))}</label>
+    <textarea class="board-report-sgf" id="board-report-sgf" data-report="sgf" readonly rows="4" spellcheck="false" autocomplete="off" wrap="soft">${esc(sgfText)}</textarea>
+    <label class="board-report-sgf-label" for="board-report-gtp">${esc(t("reportGtpLabel"))}</label>
+    <textarea class="board-report-sgf board-report-gtp" id="board-report-gtp" data-report="gtp" readonly rows="5" spellcheck="false" autocomplete="off" wrap="off" placeholder="${esc(t("reportGtpEmpty"))}">${esc(s.gtpLog || "")}</textarea>
+  </aside>`;
   }
   function renderAnswerCard(s) {
     const moves = s.answerMoves || [];
@@ -4567,20 +5583,30 @@ ${oldText}`];
       <button class="btn solid wide" data-action="retry">${icon("refresh")}<span>${esc(t("retry"))}</span></button>
       <button class="btn text wide" data-action="next-problem" title="${esc(t("nextProblemHint"))}">${esc(t("nextProblemBtn"))}</button>
     </div>`;
-    } else {
+    } else if (s.engineGameOver) {
       controls = `<div class="control-stack">
-      <div class="controls-grid">
+      <button class="btn text wide" data-action="next-problem" title="${esc(t("nextProblemHint"))}">${esc(t("nextProblemBtn"))} <span aria-hidden="true">\u2192</span></button>
+    </div>`;
+    } else {
+      const engineMode = s.engineActive;
+      controls = `<div class="control-stack">
+      ${engineMode || s.isWrongLine ? "" : `<div class="controls-grid">
         <button class="btn soft" data-action="hint" aria-pressed="${!!(app.hint && app.hintVisible)}">${icon("bulb")}<span>${esc(t(app.hint && app.hintVisible ? "hideHint" : "hint"))}</span></button>
         <button class="btn soft" data-action="show-solution">${icon("eye")}<span>${esc(t("showSolution"))}</span></button>
-      </div>
+      </div>`}
       <div class="controls-grid two">
-        <button class="btn text" data-action="undo" ${s.history.length ? "" : "disabled"}>${icon("undo")}<span>${esc(t("undo"))}</span></button>
+        <button class="btn text" data-action="undo" ${s.history.length && !s.isWrongLine ? "" : "disabled"}>${icon("undo")}<span>${esc(t("undo"))}</span></button>
         <button class="btn text" data-action="next-problem" title="${esc(t("nextProblemHint"))}">${icon("skip")}<span>${esc(t("nextProblemBtn"))}</span></button>
       </div>
+      ${engineMode ? `<div class="controls-grid two">
+        <button class="btn soft" data-action="engine-pass" ${app.engineThinking ? "disabled" : ""}>${icon("pass")}<span>${esc(t("pass"))}</span></button>
+        <button class="btn text" data-action="engine-resign" ${app.engineThinking ? "disabled" : ""}>${icon("flag")}<span>${esc(t("resign"))}</span></button>
+      </div>` : ""}
+      ${engineMode ? `<p class="micro center">${esc(t("engineModeHint"))}</p>` : ""}
     </div>`;
     }
     return `<aside class="side action-col">${fb}${answerCard}<div class="control-stack">${controls}</div>
-    ${s.isSolved ? "" : `<p class="micro howto">${esc(t("shortcutsPlay"))}</p>`}
+    ${s.isSolved || s.engineActive || s.isWrongLine ? "" : `<p class="micro howto">${esc(t("shortcutsPlay"))}</p>`}
   </aside>`;
   }
   function renderDone() {
@@ -5194,6 +6220,7 @@ ${oldText}`];
       <p class="micro">${esc(t("usersNote"))}</p>
       <div class="modal-foot">
         <button class="btn ghost" data-action="open-performance">${esc(t("openPerformance"))}</button>
+        <button class="btn ghost" data-action="open-leaderboard">${icon("trophy", 16)} ${esc(t("leaderboard"))}</button>
         <button class="btn solid" data-action="close-modal">${esc(t("close"))}</button>
       </div>
     </div>
@@ -5247,7 +6274,48 @@ ${oldText}`];
       <h3>${esc(t("perfRecent"))}</h3>
       ${recent ? `<ul class="attempt-list">${recent}</ul>` : `<p class="body-text">${esc(t("perfNoRecent"))}</p>`}
       <p class="micro">${esc(t("perfNote"))}</p>
-      <div class="modal-foot"><button class="btn ghost" data-action="open-users">${esc(t("usersTitle"))}</button><button class="btn solid" data-action="close-modal">${esc(t("close"))}</button></div>
+      <div class="modal-foot"><button class="btn ghost" data-action="open-users">${esc(t("usersTitle"))}</button><button class="btn ghost" data-action="open-leaderboard">${icon("trophy", 16)} ${esc(t("leaderboard"))}</button><button class="btn solid" data-action="close-modal">${esc(t("close"))}</button></div>
+    </div>
+  </div>`;
+  }
+  function renderLeaderboardModal() {
+    const rows = buildLeaderboard(app.store, PROBLEMS, now());
+    const total = PROBLEMS.length;
+    const bodyRows = rows.map((row) => {
+      const isYou = row.userId === app.store.activeUserId;
+      return `<tr class="leaderboard-row${isYou ? " is-you" : ""}" data-user-id="${esc(row.userId)}" data-rank="${row.rank}">
+      <td><span class="leaderboard-rank${row.rank === 1 ? " is-first" : ""}">${row.rank}</span></td>
+      <td><div class="leaderboard-player"><span class="avatar avatar-sm" style="background:${esc(row.color)}">${esc(initialOf(row.name))}</span><span class="leaderboard-name">${esc(row.name)}</span>${isYou ? `<span class="you-badge">${esc(t("currentUser"))}</span>` : ""}</div></td>
+      <td class="num"><span class="leaderboard-solved">${row.solved}</span> <small>/ ${total}</small></td>
+      <td class="num">${esc(fmtPercent(row.cleanRate))}</td>
+      <td class="num">${esc(t("daysUnit", { n: row.streak }))}</td>
+      <td class="num">${row.attempts}</td>
+    </tr>`;
+    }).join("");
+    return `<div class="overlay" data-action="backdrop">
+    <div class="modal leaderboard-modal" role="dialog" aria-modal="true" aria-label="${esc(t("leaderboard"))}">
+      <div class="modal-head">
+        <div><h2>${esc(t("leaderboard"))}</h2><p class="modal-sub">${esc(t("leaderboardSub"))}</p></div>
+        <button class="icon-btn" data-action="close-modal" aria-label="${esc(t("close"))}">\u2715</button>
+      </div>
+      <div class="leaderboard-table-wrap">
+        <table class="leaderboard-table">
+          <thead><tr>
+            <th scope="col">${esc(t("leaderboardRank"))}</th>
+            <th scope="col">${esc(t("leaderboardPlayer"))}</th>
+            <th scope="col" class="num">${esc(t("leaderboardSolved"))}</th>
+            <th scope="col" class="num">${esc(t("perfCleanRate"))}</th>
+            <th scope="col" class="num">${esc(t("perfStreak"))}</th>
+            <th scope="col" class="num">${esc(t("perfAttempts"))}</th>
+          </tr></thead>
+          <tbody>${bodyRows}</tbody>
+        </table>
+      </div>
+      <p class="micro leaderboard-note">${esc(t("leaderboardNote", { total }))}</p>
+      <div class="modal-foot">
+        <button class="btn ghost" data-action="open-users">${esc(t("usersTitle"))}</button>
+        <button class="btn solid" data-action="close-modal">${esc(t("close"))}</button>
+      </div>
     </div>
   </div>`;
   }
@@ -5259,6 +6327,7 @@ ${oldText}`];
     const viewOpts = [["crop", t("viewCrop")], ["full", t("viewFull")]].map(([v, label]) => `<option value="${v}" ${s.view === v ? "selected" : ""}>${esc(label)}</option>`).join("");
     const themeOpts = [["light", t("themeLight")], ["medium", t("themeMedium")], ["dark", t("themeDark")]].map(([v, label]) => `<option value="${v}" ${(s.theme || "light") === v ? "selected" : ""}>${esc(label)}</option>`).join("");
     const pickOpts = [["sequence", t("pickModeSequence")], ["random", t("pickModeRandom")]].map(([v, label]) => `<option value="${v}" ${(prefs.pickMode || "sequence") === v ? "selected" : ""}>${esc(label)}</option>`).join("");
+    const eng = s.engine || {};
     const credit = DATA && DATA.meta && DATA.meta.credit;
     const creditHtml = credit ? `<p class="body-text">${esc(t("aboutData", { attribution: credit.attribution, license: credit.license }))}</p>
       <p class="body-text micro"><a href="${esc(credit.sourceUrl)}" target="_blank" rel="noopener">${esc(t("aboutSourceLink"))}</a> \xB7 <a href="${esc(credit.licenseUrl)}" target="_blank" rel="noopener">${esc(t("aboutLicenseLink"))}</a></p>` : "";
@@ -5279,6 +6348,18 @@ ${oldText}`];
       <p class="micro">${esc(t("setViewHint"))}</p>
       <div class="form-row"><label for="set-theme">${esc(t("setTheme"))}</label><select id="set-theme" data-setting="theme">${themeOpts}</select></div>
       <p class="micro">${esc(t("setThemeHint"))}</p>
+      <hr class="sep">
+      <h3>${esc(t("engineSection"))}</h3>
+      <div class="form-row"><label for="set-engine-on">${esc(t("engineEnable"))}</label><label class="engine-toggle"><input type="checkbox" id="set-engine-on" data-setting="engineEnabled"${eng.enabled ? " checked" : ""}><span>${esc(eng.enabled ? t("engineOn") : t("engineOff"))}</span></label></div>
+      <p class="micro">${esc(t("engineEnableHint"))}</p>
+      <div class="engine-fields">
+        <div class="form-row"><label for="set-engine-path">${esc(t("enginePath"))}</label><input id="set-engine-path" class="text-input" data-engine-field="path" value="${esc(eng.path || "")}" spellcheck="false" autocomplete="off"></div>
+        <div class="form-row"><label for="set-engine-model">${esc(t("engineModel"))}</label><input id="set-engine-model" class="text-input" data-engine-field="model" value="${esc(eng.model || "")}" spellcheck="false" autocomplete="off"></div>
+        <div class="form-row"><label for="set-engine-config">${esc(t("engineConfig"))}</label><input id="set-engine-config" class="text-input" data-engine-field="config" value="${esc(eng.config || "")}" spellcheck="false" autocomplete="off"></div>
+        <div class="form-row"><label for="set-engine-visits">${esc(t("engineVisits"))}</label><input id="set-engine-visits" class="text-input engine-number" type="number" min="1" max="100000" step="1" data-engine-field="maxVisits" value="${esc(eng.maxVisits ?? 100)}"></div>
+        <p class="micro engine-status" data-engine-status data-state="${esc(app.engineStatus && app.engineStatus.state || "idle")}">${esc(engineStatusText())}</p>
+        <p class="micro">${esc(t("engineDefaultsNote"))}</p>
+      </div>
       <hr class="sep">
       <div class="form-row"><label>${esc(t("usersTitle"))}</label><button class="btn soft" data-action="open-users">${esc(t("manageUsers"))}</button></div>
       <p class="micro">${esc(t("usersSub"))}</p>
@@ -5311,7 +6392,8 @@ ${oldText}`];
     ${finished ? renderDone() : renderBoardColumn()}
     ${finished ? "" : renderSide()}
   </main>
-  ${app.modal === "editor" ? renderEditorModal() : app.modal === "deck" ? renderDeckModal() : app.modal === "settings" ? renderSettingsModal() : app.modal === "users" ? renderUsersModal() : app.modal === "performance" ? renderPerformanceModal() : app.modal === "import" ? renderImportModal() : ""}
+  ${finished ? "" : renderBoardReportCard()}
+  ${app.modal === "editor" ? renderEditorModal() : app.modal === "deck" ? renderDeckModal() : app.modal === "settings" ? renderSettingsModal() : app.modal === "users" ? renderUsersModal() : app.modal === "performance" ? renderPerformanceModal() : app.modal === "leaderboard" ? renderLeaderboardModal() : app.modal === "import" ? renderImportModal() : ""}
   ${app.toast ? `<div class="toast" role="status">${esc(app.toast.text)}</div>` : ""}
   <footer class="footer">
     <span class="footer-who"><span class="avatar avatar-sm" style="background:${esc(u.color)}">${esc(initialOf(u.name))}</span><span>${esc(t("currentUserLabel"))}: <strong>${esc(u.name)}</strong></span></span>
@@ -5479,6 +6561,7 @@ ${oldText}`];
         case "open-settings":
           app.modal = "settings";
           render();
+          checkEngineStatus();
           break;
         case "set-main-language": {
           const next = el.dataset.lang === "zh" ? "zh" : "en";
@@ -5494,6 +6577,12 @@ ${oldText}`];
           break;
         case "open-performance":
           app.modal = "performance";
+          app.renamingId = null;
+          app.userError = null;
+          render();
+          break;
+        case "open-leaderboard":
+          app.modal = "leaderboard";
           app.renamingId = null;
           app.userError = null;
           render();
@@ -5562,6 +6651,12 @@ ${oldText}`];
           break;
         case "undo":
           doUndo();
+          break;
+        case "engine-pass":
+          doPass();
+          break;
+        case "engine-resign":
+          doResign();
           break;
         case "skip":
         case "next-problem":
@@ -5691,13 +6786,21 @@ ${oldText}`];
       }
       if (tgt && tgt.matches && tgt.matches("[data-setting]")) {
         const key = tgt.dataset.setting;
-        let val = tgt.value;
+        let val = tgt.type === "checkbox" ? tgt.checked : tgt.value;
         if (key === "newPerDay") val = parseInt(val, 10) || 0;
         if (key === "view" && !["crop", "full"].includes(val)) val = "crop";
         if (key === "theme" && !["light", "medium", "dark"].includes(val)) val = "light";
         if (key === "language" && !["auto", "zh", "en"].includes(val)) val = "auto";
         if (key === "pickMode" && !["sequence", "random"].includes(val)) val = "sequence";
         if (key === "collection" && val !== "all" && !PROBLEMS.some((p) => p.set === val)) val = "all";
+        if (key === "engineEnabled") {
+          if (!app.store.settings.engine) app.store.settings.engine = {};
+          app.store.settings.engine.enabled = val === true;
+          saveStore2();
+          render();
+          scheduleEngineStatusCheck(0);
+          return;
+        }
         if (key === "newPerDay") prog().prefs.newPerDay = NEW_OPTIONS.includes(val) ? val : 10;
         else if (key === "pickMode") {
           if ((prog().prefs.pickMode || "sequence") !== val) {
@@ -5727,6 +6830,22 @@ ${oldText}`];
         const field2 = e.target.dataset.importField;
         if (field2 === "title") app.importState.title = e.target.value;
         else if (field2 === "setId") app.importState.setId = e.target.value;
+        return;
+      }
+      if (app.modal === "settings" && e.target && e.target.dataset && e.target.dataset.engineField) {
+        const field2 = e.target.dataset.engineField;
+        if (!app.store.settings.engine) app.store.settings.engine = {};
+        const eng = app.store.settings.engine;
+        if (field2 === "maxVisits") {
+          const n = Math.trunc(Number(e.target.value));
+          if (Number.isFinite(n) && n >= 1) eng.maxVisits = Math.min(n, 1e5);
+        } else if (field2 === "path" || field2 === "model" || field2 === "config") {
+          eng[field2] = e.target.value;
+        } else return;
+        saveStore2();
+        app.engineStatus = { state: "idle", detail: "" };
+        updateEngineStatusDom();
+        scheduleEngineStatusCheck(600);
         return;
       }
       const ed = app.editor;
@@ -5846,6 +6965,11 @@ ${oldText}`];
           modal: app.modal,
           solved: !!(app.session && app.session.isSolved),
           refuting: !!(app.session && app.session.isRefuting),
+          wrongLine: !!(app.session && app.session.isWrongLine),
+          engineActive: !!(app.session && app.session.engineActive),
+          engineGameOver: !!(app.session && app.session.engineGameOver),
+          engineResult: app.session && app.session.engineResult ? { ...app.session.engineResult } : null,
+          engineThinking: !!app.engineThinking,
           mistakes: app.session ? app.session.mistakes : null,
           hintsUsed: app.session ? app.session.hintsUsed : null,
           historyLength: app.session ? app.session.history.length : null,
@@ -5862,6 +6986,7 @@ ${oldText}`];
           roundDone: [...app.roundDone],
           importedCollections: IMPORTED.map((c) => ({ setId: c.setId, title: c.setTitle, count: (c.problems || []).length, profile: c.profile, tags: (c.taxonomy && c.taxonomy.tags || []).length })),
           totalProblems: PROBLEMS.length,
+          leaderboard: buildLeaderboard(app.store, PROBLEMS, now()),
           form: app.form,
           formNumber: app.form + 1,
           stats: stats()
@@ -5894,6 +7019,15 @@ ${oldText}`];
         if (!m) return null;
         const [x, y] = transformPoint(app.form, m.x, m.y, s.puzzle.size);
         return { x, y, originalX: m.x, originalY: m.y };
+      },
+      refutationAnswer: () => {
+        const s = app.session;
+        if (!s || !s.isWrongLine) return null;
+        const c = (s.node.children || [])[0];
+        const m = c ? nodeMove(c) : null;
+        if (!m || m.color !== s.puzzle.toPlay) return null;
+        const [x, y] = transformPoint(app.form, m.x, m.y, s.puzzle.size);
+        return { x, y, color: m.color, originalX: m.x, originalY: m.y };
       },
       // test helpers for the "8 forms" feature: set a specific form / restart the
       // current problem in a fresh session (which picks a new random form).
