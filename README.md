@@ -31,10 +31,24 @@ accounts, no external requests.
   unseen new problems, 25% from the review pool weighted toward problems with more
   mistakes; new problems still respect the daily allowance.
 - **Who & version**: the footer always shows the active user (avatar + name) and
-  “Tsumego Trainer v0.2.0”; the header keeps the user chip; Settings shows the
+  “Tsumego Trainer v0.3.0”; the header keeps the user chip; Settings shows the
   version too.
+- **Bilingual UI with a top-bar toggle**: in the top-right action group, next to
+  **Library** and **Settings**, there is a **中文 | EN** segmented language switch —
+  the highlighted option is the current language, click the other to switch the
+  whole UI instantly. The choice is remembered; Settings → Language still offers
+  Auto / 中文 / English.
+- **Themes**: **Settings → Theme** offers **Light** (default), **Medium** and
+  **Dark** — device-wide, stored as `settings.theme`; the wooden board and stones
+  keep their colours in every theme.
+- **In-app collection import**: **Library → Import collection** turns a folder of
+  SGFs (UTF-8, GBK/GB18030 or Big5) into a playable collection with preview,
+  strict/answer-line profiles, folder-derived theme tags, `Unknown` placeholders for
+  unlabelled variations, IndexedDB persistence and a remove button — no Node/server.
 - **Local-first, publish-ready**: everything is static files; see
   [Publishing](#publishing).
+
+中文概览：[README.zh-CN.md](README.zh-CN.md) · 文档中文导读：[docs/README.zh-CN.md](docs/README.zh-CN.md)
 
 ## Quick start
 
@@ -80,6 +94,35 @@ npm run launch            # same as the .bat: picks a free port + opens the brow
 #           — still needs problems/problems-data.js to have been generated
 ```
 
+### Run from a USB stick (no Node, no server, no internet)
+
+Copy the whole **`dist/`** folder (built by `npm run site`, ~1.8 MB, 430 files) to the
+USB stick and double-click **`index.html`** inside that folder. `dist/index.html`
+loads `./app.js`, `./styles.css` and `./problems/problems-data.js` with relative
+paths, so Chrome/Edge opens it directly from `file://` — no Node.js, no local
+server, no network needed. Verified in headless Chrome from a `file:///.../dist/index.html`
+URL: the app booted, all 420 problems loaded, `localStorage` worked and the chosen
+language survived a reload.
+
+- Keep the folder structure intact (copy the whole `dist/` folder, not just
+  `index.html`). Re-run `npm run site` first to make sure `dist/` matches the latest
+  `app.js` / styles.
+- **Progress does not travel with the stick by itself**: users, SRS cards, stats and
+  settings live in the **browser's localStorage on the computer where you open it**.
+  On another computer you start as a fresh user. To carry progress, on the old
+  computer use **Settings → Export backup** and save the JSON to the USB stick, then
+  on the new computer use **Import backup** (import replaces the local data after
+  confirmation). The backup includes all local users.
+- For truly portable progress without export/import, start a browser profile stored
+  on the stick, e.g.:
+  `msedge.exe --user-data-dir="E:\Tsumego\edge-profile" "file:///E:/Tsumego/index.html"`
+  (or put that in a small `.bat` on the stick). The stick must be writable for the
+  browser profile. Some locked-down browsers block scripts or storage on `file://`;
+  Chrome or Edge on Windows is the tested path, and `Start Tsumego.bat` (Node) remains
+  the fallback if you can install/run Node.
+- The Node launcher's auto-close feature is not needed here: there is no server or
+  console window, just a browser tab. Close the tab when done.
+
 Rebuild / test / re-import:
 
 ```powershell
@@ -97,6 +140,79 @@ npm run site              # assemble deployable static site in dist/ (requires p
 > if Chrome exits with an `Access is denied` crashpad error, run `npm run e2e`
 > outside the sandbox.
 
+## Themes (Light / Medium / Dark)
+
+**Settings → Theme** switches the look of the whole device:
+
+| Theme | Look |
+|---|---|
+| **Light** (default) | Warm paper background, near-white cards, dark green ink and teal accents — the original theme. |
+| **Medium** | A mid-tone warm-paper background with softened beige cards; dark ink stays, same teal accent. |
+| **Dark** | Deep green-charcoal background, dark green cards, warm ivory text and brighter teal accents for low-light use. |
+
+- Applies immediately to the whole UI: header, cards, buttons, forms, modals, feedback panels, deck cells, settings and editor. The **kaya board, stones, wood coordinates and board graphics keep their colours in every theme** (only the app chrome changes).
+- Stored as `settings.theme` (`light` / `medium` / `dark`) at store level — device-wide, not per player — validated on load with a fallback to **Light**.
+- Implementation: CSS token overrides under `html[data-theme="medium"]` / `html[data-theme="dark"]` in `styles.css`; `render()` sets `document.documentElement.dataset.theme`; Settings adds the `theme` select.
+
+| Medium theme | Dark theme |
+|---|---|
+| ![Medium theme](docs/screenshots/29-theme-medium.png) | ![Dark theme](docs/screenshots/30-theme-dark.png) |
+
+![Settings — Theme in Dark](docs/screenshots/31-theme-settings-dark.png)
+
+## Language toggle (bilingual UI)
+
+The app opens **directly on the main page** — there is no separate language page.
+Language is switched with a small two-option segmented toggle in the **top bar**,
+in the top-right action group next to the Library and Settings buttons:
+
+```
+[ Library ] [ 中文 | EN ] [ Settings ]          (top-right)
+
+board footer:  [ 局部 | 全盘 ]        H · U · S
+```
+
+- The **highlighted (dark) option is the current UI language**; the other option is
+  one click away. Clicking `中文` or `EN` re-renders every UI string immediately
+  (header, buttons, feedback, settings, users, performance, answer-order, footer).
+- The toggle sits in `renderTopbar()` (`top-actions`, `.lang-switch`) and uses the
+  same `.view-switch` / `.view-option` styling as the board-view switch under the
+  board. Buttons carry `data-action="set-main-language"` and `data-lang="zh" | "en"`;
+  the handler sets `settings.language` and saves the store.
+- **Remembered**: the choice is stored in `settings.language` (localStorage) and
+  applies on the next open. If the setting is `auto`, the toggle highlights the
+  language resolved from the browser; clicking an option pins it explicitly.
+- **Settings → Language** still offers Auto / 中文 / English for choosing "follow the
+  browser" or changing from the dialog.
+- Problem comments/text embedded in SGF stay in their original language.
+
+| Chinese (中文 highlighted) | English (EN highlighted) |
+|---|---|
+| ![中文 active](docs/screenshots/00-language-toggle-zh.png) | ![English active](docs/screenshots/01-initial.png) |
+
+## 下一题 / Next problem button
+
+- **While solving** (and while reviewing a refutation) the action column shows a
+  **下一题 / Next problem** button where *Skip* used to be. It leaves the current card
+  for later in this round and records **no rating** — skipped cards are excluded by the
+  next-problem picker and can be brought back with **Restart this round** on the done
+  screen.
+- **After the puzzle is solved**, the rating panel gets a full-width **下一题 →**
+  button under Again / Hard / Good / Easy. If you have not picked one of the four
+  ratings, it records the attempt as **Good** — the button sub-label says
+  “未评价按「会了」记录 / unrated → counts as Good”. Picking a rating button still
+  records that rating and advances, exactly as before. A revealed answer also counts
+  as Good if you press Next without rating.
+- Keyboard ratings (`1`–`4`) are unchanged.
+- Implementation: `.next-btn` in `renderSide()` → `data-action="next-problem"` →
+  `doNextProblem()` in `src/main.js`: if `session.isSolved` it calls `rate('good')`,
+  otherwise it adds the card to `skipped` and calls `startNext()` (same behaviour as
+  the old Skip).
+
+| Solved — 下一题 in the rating panel (中文) | While solving — Next problem |
+|---|---|
+| ![下一题 button](docs/screenshots/15-next-button-zh.png) | ![Next problem while solving](docs/screenshots/01-initial.png) |
+
 ## What is in the app
 
 | Area | Details |
@@ -104,21 +220,25 @@ npm run site              # assemble deployable static site in dist/ (requires p
 | **Solve** | Click an intersection to play. Occupied points, suicide and immediate ko are rejected. After a correct move the opponent's expected reply is played automatically; the board follows the SGF main line. |
 | **Feedback** | ✓ success card with the source comment; ✗ off-tree move message; ✗ wrong-branch feedback **plus the refutation line played out** and the terminal comment (“被吃啦”, “失败，重来吧”…), then **Try again**. |
 | **Alternative answers** | Some problems have more than one correct child at a node; every child whose subtree ends in a success marker is accepted. |
-| **Hint** | Highlights the next expected move with a pulsing ring (counts as a hint). |
+| **Hint** | Highlights the next expected move with a pulsing ring (counts as a hint). Press **H** (or the Hint button) again to hide/show the ring; toggling the same hint does not count it twice. |
 | **Show answer** | Replays the recorded **main line from the initial position** and marks every surviving stone on the final board with its move number (1…N), so the order is visible at a glance. A move whose stone was captured later is not numbered on the board (no floating number on an empty point) but still appears in the answer-order card. That card lists each move in order — number, colour, coordinate — and capture moves get a chip (“提 N 子” / “captures N”) plus a red **+N** badge on the capturing stone; a total line reports all captured stones (“提子合计：N 子”). Moves that capture nothing are not flagged. The answer is canonical (always move 1 → end), even if you had already played some correct moves before revealing. |
 | **Undo** | Steps back to the previous user decision (pops the auto reply too). |
-| **Skip / restart round** | Skip leaves the card for later; done screen offers to restart the round with skipped cards. |
+| **下一题 / Next problem** | While solving (or reviewing a refutation) the action column has a **下一题 / Next problem** button: it leaves the card for later in this round without recording a rating. After solving, the rating panel gains a full-width **下一题 →** button under the four ratings; if no rating was chosen it records the attempt as **Good** (sub-label “未评价按「会了」记录 / unrated → counts as Good”). Skipped cards come back via **Restart this round** on the done screen. |
 | **Collections** | 420 **Go Game Guru Weekly Go Problems** in three collections — **Easy**, **Intermediate**, **Hard** (140 each). Bank order walks Easy → Intermediate → Hard; the library shows the three groups separately. |
+| **Training collection** | **Library** opens a vertical **collection-selection list**. Choose a collection to see a page with only that collection's puzzle grid; its back link returns to the list. **Train this set** there restricts the Next-problem queue (bank order or random), due/new counts and progress to that collection. **All collections** restores the whole bank; the same choice is in **Settings → Training collection**. The daily new-problem allowance stays shared across the bank. Picking any card in the Library **also makes its collection the training collection**, even when the current scope is All collections (saved per user) — so after rating, the next problem stays in that collection. Use the scope row’s **All collections** link or Settings to return to the whole bank. |
+| **Puzzle editor** | **Library → ＋ New puzzle**: set up stones, record moves and variations, comment, mark **Correct / Also correct**, live-validate against the importer rules, then **Save to Library** (local `npm start`/launcher: appends the SGF to `problems/`) or **Download SGF**. Black to play, 19×19, new puzzles only; static hosting has download only. Not a full SGF editor (use MultiGo Neo for markup/arbitrary properties). |
+| **Import collection** | **Library → Import collection**: pick a folder of `.sgf` files (recursive; UTF-8, GBK/GB18030 or Big5 is detected). In-browser preview with accepted/skipped counts and reasons, editable collection name/id, and two profiles: **Strict** (existing success-marked answer trees) or **Answer lines** (keep the main line, add a `Correct` marker; White-to-play accepted). Sub-folder names become `theme` tags and each problem's `primaryTag`; side/goal/difficulty tags are added for future filtering. Imported sets are stored in this browser's **IndexedDB**, appear in the Library and are playable — no Node/server/upload. |
 | **Library** | Library modal: every problem as a numbered cell, grouped by collection and coloured by state — not seen / learning / due / scheduled — click to practise any problem. |
 | **Info panel** | Set & number, side to play, original task comment (`黑先白死` …), mistakes & hints this attempt, next review date, deck progress, today's solved / clean solvers / streak. |
 | **Board view** | Cropped “Local” view around the stones (better on phones) or the full 19×19 board. Both options are always shown as a segmented switch **[ Local | Full board ]**; the dark highlighted option is the current state, the other stays visible as the next option you can click. Coordinates use Go letters (no I) and row numbers from 19. |
 | **8 forms** | Each presentation draws one of the 8 dihedral orientations of the problem (“4 corners, 8 variations”): original form **23%**, each of the other 7 forms **11%**. The active orientation is shown in the info panel as “Form X / 8” / “形态 X / 8”. |
-| **Bilingual UI** | English + 简体中文, auto-detected from the browser, switchable in Settings. Problem comments stay in their original language. |
+| **Bilingual UI** | English + 简体中文, switchable at any time with the **中文 | EN** toggle in the top bar action group next to **Library** and **Settings** (the highlighted option is the current language). Stored in `settings.language`; Settings → Language also offers Auto / 中文 / English. Problem comments stay in their original language. |
+| **Themes** | **Settings → Theme**: **Light** (default warm paper), **Medium** (mid-tone warm paper with softened cards) or **Dark** (deep green-charcoal, warm ivory text, brighter teal accents). Device-wide, saved as `settings.theme`; applies immediately to the whole UI. The wooden board and stones keep their colours in every theme. |
 | **Users** | Header user chip → Users modal: list of local players with mini performance, **add & switch**, inline **rename** (non-empty, ≤24 chars, unique names), **delete** with confirmation. Deleting the active user switches to a neighbour; deleting the last one creates a fresh default user. |
 | **Performance** | “Performance →” opens the current user’s report: problems seen, attempts, clean solves/rate, average time, hints, mistakes, answers shown, active days, self-rating distribution, last 10 attempts. |
-| **Next problem** | Per-user setting in Settings: **Bank order** (eligible cards in problem-number order) or **Random** (75% unseen new problems; 25% review pool = due cards + mistake-heavy cards, weighted by `1 + mistakes`). New problems still respect the daily allowance; skipped cards are never picked; a pool that is empty falls back to the other. |
-| **Settings** | Every user’s daily new problems (5/10/15/20/30/50/All; per user), next-problem policy, language, board view, manage users, **backup export** (JSON, all users), **backup import**, reset the current user’s progress. |
-| **Who & version** | Footer: active user (avatar + name) + “Tsumego Trainer v0.2.0”; header user chip; Settings footer shows the version. `src/version.js` is the single source (`APP_NAME`, `APP_VERSION`), kept in sync with `package.json` by test. |
+| **Next-problem policy** | Per-user setting in Settings: **Bank order** (eligible cards in problem-number order) or **Random** (75% unseen new problems; 25% review pool = due cards + mistake-heavy cards, weighted by `1 + mistakes`). New problems still respect the daily allowance; skipped cards are never picked; a pool that is empty falls back to the other. |
+| **Settings** | Every user’s daily new problems (5/10/15/20/30/50/All; per user), next-problem policy, theme, language, board view, manage users, **backup export** (JSON, all users), **backup import**, reset the current user’s progress. |
+| **Who & version** | Footer: active user (avatar + name) + “Tsumego Trainer v0.3.0”; header user chip; Settings footer shows the version. `src/version.js` is the single source (`APP_NAME`, `APP_VERSION`), kept in sync with `package.json` by test. |
 | **Keyboard** | `H` hint · `U` undo · `S` show answer · `1`–`4` rate after solving · `Esc` close dialog |
 | **Responsive** | Three columns on desktop, single column on phones; no horizontal overflow at 390 px. |
 
@@ -139,7 +259,7 @@ A compatible problem is a *branching answer tree*:
 - **success**: contains 恭喜 / 答对 / 佩服 and does **not** contain a failure word
   — or, for Go Game Guru, an English comment starting with `Correct` / `Also correct` /
   `This is also correct` (case-insensitive)
-- **failure**: 失败 / 没成功 / 不成功 / 未成功 / 重来 / 再做 / 再想 / 换种 / 再一种 / 不对 / 不行 / 错了 / 被吃 / 自杀
+- **failure**: 失败 / 没成功 / 不成功 / 未成功 / 重来 / 再做 / 再想 / 换种 / 换一种 / 不对 / 不行 / 错了 / 被吃 / 自杀
   — or the English near-miss phrases `Almost correct…`, `Almost got it…`, `have another go`,
   `not correct`, `wrong`, `incorrect`, `try again`
 
@@ -149,13 +269,14 @@ This avoids classic false positives such as `成劫杀，正解是无条件杀�
 success node. The success marker may sit at an **internal** node: the trainer
 finishes there, and trailing explanations below it (Go Game Guru sometimes adds one)
 are never played. Both importers check the main line for an explicit success marker.
-In `src/session.js`:
+The full marker tables, matching rules and examples are in
+[`docs/sgf-comment-markers.md`](docs/sgf-comment-markers.md). In `src/session.js`:
 
 1. a legal user move not matching any child → `wrong / off-tree`, 1 mistake, transient ✗ on the board;
 2. a child that is not correct → `wrong / refuted`, 1 mistake, the child's main line
    (refutation) is replayed and the terminal comment shown; **Try again** restores the
    position before the wrong move (mistakes remain counted);
-3. a correct child → accepted; if that node is a success leaf → **solved**;
+3. a correct child → accepted; if that node is a success node → **solved**;
    otherwise the opponent's first-child reply is auto-played and play continues.
 
 Future problem sets with a different convention (e.g. line-only SGFs without success
@@ -239,7 +360,7 @@ Each pick draws from two pools, **75% / 25%**:
 
 - **Local profiles**: users live in `localStorage` under `tsumego.v2` as a list
   (`users: [{id, name, color, createdAt}]`), an `activeUserId`, per-user `progress`
-  and device-level UI settings (language, board view). A fresh browser starts with
+  and device-level UI settings (language, board view, theme). A fresh browser starts with
   one default user (`Player 1` / `棋友 1`); add more from the user chip.
 - **Switching** a user swaps the deck state, SRS schedule, daily stats and daily
   new-problem allowance. A puzzle is recorded only when you rate it after solving —
@@ -266,6 +387,8 @@ Each pick draws from two pools, **75% / 25%**:
 - **Export / Import**: a backup is one JSON file with **all users and progress**
   (`{app:'tsumego-trainer', version:2, exportedAt, store}`). Import replaces
   everything after confirmation; legacy v1 backup files are accepted and migrated.
+  For moving a collection or attempt history **to another app**, use the separate
+  [portable bundles](docs/portable-bundles.md) instead of this app-specific backup.
 - **Privacy / scope**: profiles are local only — no passwords, no server, no security
   separation. Anyone with access to this browser can switch profiles and see all
   local data. Online accounts + cross-device sync would be a later backend addition;
@@ -326,6 +449,10 @@ share-alike) — see [Licensing & privacy](#licensing--privacy) and
 explains how to load the Go Game Guru set, add other compatible SGF collections
 (`--add`, `--dry-run`), fix rejected files, and handle credits/licences.
 
+**User guide:** [`docs/making-a-tsumego-collection.md`](docs/making-a-tsumego-collection.md)
+walks through making your own collection end to end — preparing SGFs, importing, checking,
+optional difficulty/tag metadata, licences, and sharing or moving it.
+
 ### Go Game Guru collections (`tools/import-ggg.mjs`)
 
 ```powershell
@@ -361,20 +488,24 @@ text of every problem (`sgf[problem.id]`). Without this file the app shows a
 
 ### Importing other SGFs
 
-The full workflow — adding more collections with `--add`, dry runs, troubleshooting,
-credits and re-imports — lives in
-[`docs/adding-puzzle-collections.md`](docs/adding-puzzle-collections.md).
-In short, `tools/import.mjs` scans a folder recursively and keeps a problem when:
+Two ways: the **in-app importer** (Library → Import collection, no Node needed) and the
+command-line `tools/import.mjs`. Both share the conversion core in
+[`src/collection-core.js`](src/collection-core.js). The importer scans a folder
+recursively, auto-detects UTF-8 / GB18030 / Big5 (`CA[big5]`), and keeps a problem when:
 
-- it is **black to play**;
-- its answer tree has at least one branch (wrong-answer refutations);
+- both colours have setup stones;
 - the main line contains an explicit **success marker** (`恭喜`, `答对`, `佩服`,
-  or Go Game Guru's `Correct` / `Also correct`);
-- every move in every branch replays legally with `@sabaki/go-board` and both
-  colours have setup stones.
+  or `Correct` / `Also correct`);
+- every move in every branch replays legally with `@sabaki/go-board`.
+
+Black **or White** to play and one-line **or** branching trees are accepted. The
+default `--profile strict` uses the answer tree as-is. `--profile answer-line` is for
+answer-only books: it keeps each file's first-child main line, drops other variations
+and adds `Correct` at the terminal node.
 
 ```powershell
 node tools/import.mjs --source "D:\my-sgf\collection" --set-id my-set --set-title "My set" --limit 100 --dry-run
+node tools/import.mjs --source "D:\my-sgf\collection" --set-id my-set --set-title "My set" --limit 100 --profile answer-line --dry-run
 node tools/import.mjs --source "D:\my-sgf\collection" --set-id my-set --set-title "My set" --limit 100
 ```
 
@@ -389,22 +520,66 @@ before adding other sets. Options:
 |---|---|---|
 | `--source <dir>` | *(required)* | Folder searched recursively for `*.sgf` |
 | `--limit <n>` | `100` | Maximum accepted problems; if fewer match, all matches are imported |
+| `--profile <name>` | `strict` | `strict` = use the SGF answer tree as-is; `answer-line` = keep only the main line and add `Correct` (drops other variations; allows White-to-play) |
 | `--set-id <id>` | `local` | Sub-folder / id prefix, e.g. `my-set` → `my-set-001` |
 | `--set-title <title>` | `My problems` | Title shown in the UI |
 | `--dry-run` | off | Scan and print counts only; writes nothing |
 | `--add` | off | Merge into the existing local dataset (same set id = replace that set) |
 
 Then `npm start` (or `npm run site` for a deployable `dist/`) and the trainer uses
-your set. The importer is opinionated about the success/failure comment convention
-described in [Answer-tree judging](#answer-tree-judging-how-the-correct-move-is-decided);
-line-only collections (no branches, no success comments) are not accepted yet. There
-is **no in-app SGF import UI** — importing is a command-line step.
+your set.
 
-`--add` preserves the existing `meta` (including the Go Game Guru `credit`) and
-appends the new set to `meta.collections` when present. Your added set's own
-licence/attribution is **not** displayed automatically — update `meta.credit`,
-`THIRD_PARTY_NOTICES.md` and licence files before sharing a mixed build (the guide
-has details).
+**In the app:** Library → **Import collection** → choose a folder. The preview shows
+how many SGFs were found/accepted/skipped (with reasons), lets you edit the collection
+name/id, and choose the same `strict` / `answer-line` profiles. Sub-folder names become
+`theme` tags + each problem's `primaryTag` (plus `side-*`, `goal-*`, `level-*` tags
+derived from the prompt when available); the taxonomy is saved with the collection.
+Imported data stays in this browser's IndexedDB (not in `problems/`), survives reloads,
+and merges with the built-in set in the Library. There is no tag-filter UI yet; tags
+are stored for future filtering.
+
+**Unknown placeholders (Answer-lines imports):** extra non-main variation lines are not
+discarded silently — each is stored on the problem as
+`unresolvedVariations: [{ outcome: "unknown", moves: [...] }]` (full move sequence from
+the root; a neutral leaf comment such as `变化` is kept as `comment`) and the problem
+gets the tag `variation-outcome-unknown`. The preview reports how many lines/files this
+affects. A terminal comment that is already a success marker is kept; a **neutral**
+terminal comment such as `万年劫` is kept as `Correct\n万年劫`; a conflicting failure
+comment is replaced by `Correct`. The prompt is built from the root comment, falling
+back to `GN[黑先/白先]` and `EV[...]` (e.g. `黑先 · 做活` for the 围棋死活1000题 set).
+Only when all of those are unusable is the prompt placeholder **`Unknown`** used (tag
+`goal-unknown`, e.g. 950-set card `950-688`). These placeholders are data for a future
+variation editor; they are **not judged yet** (an unknown line is not accepted as an
+answer). For the 950 set that is **131 unlabelled variation lines in 121 files** plus
+**1 prompt placeholder**.
+
+| Import preview (answer-line profile) | Imported collection in the Library |
+|---|---|
+| ![Import collection dialog](docs/screenshots/16-import-dialog.png) | ![Imported collection](docs/screenshots/17-imported-library.png) |
+
+### Moving a collection between apps
+
+Use the portable interchange formats — a **collection bundle** (SGFs + metadata,
+never history) and an optional separate **progress file**. `problems-data.js`
+and the Settings backup are app-specific and are not meant for cross-app transfer.
+
+```powershell
+# collection only (no history)
+node tools/export-collection.mjs --out exports/my-collection
+node tools/import-collection.mjs --bundle exports/my-collection --replace --dry-run
+node tools/import-collection.mjs --bundle exports/my-collection --replace
+
+# optional attempt history
+node tools/export-progress.mjs --backup backup.json --collection exports/my-collection --out progress.json
+node tools/import-progress.mjs --progress progress.json --backup target-backup.json --collection exports/my-collection --out merged-backup.json
+# then in the target app: Settings → Import backup → merged-backup.json
+```
+
+Formats, field tables, merge/conflict rules and the import/export details are in
+[`docs/portable-bundles.md`](docs/portable-bundles.md). `npm run export:collection`,
+`import:collection`, `export:progress` and `import:progress` are aliases for the four
+scripts. `import-collection` replaces the dataset (it refuses a non-empty target
+without `--replace`) and only accepts puzzles this app can judge.
 
 ### Licensing & privacy
 
@@ -432,9 +607,12 @@ app.js                         generated bundle (src/main.js + deps) — do not 
 src/
   main.js                      app shell: state, rendering, events, localStorage
   puzzle-model.js              SGF → puzzle model, answer-tree classification
+  editor-model.js              puzzle editor: setup stones, move/variation tree, SGF serialise + validate
   session.js                   solving state machine (moves, refutations, hint, undo, reveal)
 srs.js                       spaced-repetition scheduler + daily queue
 selection.js                 next-problem policy: bank order / random 75% new · 25% mistake-weighted review pool
+collection-core.js           shared importer/converter core (UTF-8/GB18030/Big5 decode, strict + answer-line profiles, tags/taxonomy)
+user-collections.js          IndexedDB store for collections imported in the browser
 users.js                     multi-user store (v1→v2 migration), backups, attempt recording, performance aggregates
 symmetry.js                  "4 corners, 8 variations": D4 transforms, weighted pickForm, view/signMap transforms
 version.js                   APP_NAME / APP_VERSION shown in footer & settings (kept in sync with package.json)
@@ -442,16 +620,30 @@ version.js                   APP_NAME / APP_VERSION shown in footer & settings (
   i18n.js                      English / 简体中文 strings
 problems/                      gitignored local puzzle data (ggg-easy/-intermediate/-hard; NOT in this repo)
 tools/
-  import.mjs                   importer: compatible SGF folder → normalized problems/ (local only)
+  import.mjs                   CLI importer: SGF folder → normalized problems/ (--profile strict|answer-line; local only)
   import-ggg.mjs               Go Game Guru 420-problem importer → 3 collections + licence/credit metadata
+  authoring.mjs                editor's local save helper: validate → append a new SGF to problems/ (used by serve.mjs)
+  export-collection.mjs        portable collection bundle exporter (SGFs + metadata, no history)
+  import-collection.mjs        validate + install a portable collection bundle into problems/
+  export-progress.mjs          app backup JSON → portable progress JSON
+  import-progress.mjs          merge portable progress into an app backup JSON (as new profiles)
+  interchange.mjs              shared implementation of the portable formats + validation
+  cli-args.mjs                 tiny argument parser for those CLIs
   build.mjs                    esbuild CLI bundle → app.js
   build-site.mjs               copy deployable static site → dist/
   launch.mjs                   one-click launcher used by Start Tsumego.bat (reuse/free port, open browser, auto-close when last tab closes)
-  serve.mjs                    zero-dependency static dev server + /__live presence channel (SSE)
+  serve.mjs                    zero-dependency static dev server + /__live presence channel (SSE) + local /__author/* save API
   e2e.mjs, shot.mjs, cdp.mjs   headless Chrome UI tests / screenshots (real clicks)
   verify-live.mjs              real-lifecycle check: Start Tsumego.bat + Chrome load → reload → close → batch exits
-tests/                         node --test suites (model, session, SRS, data, users, i18n, symmetry, selection, app-meta, serve)
+tests/                         node --test suites — 96 tests (model, session, SRS, data, users, i18n, symmetry,
+                               selection, app-meta, serve, collection-core, interchange, editor-model, authoring)
 docs/adding-puzzle-collections.md  maintainer guide: importing / adding puzzle sets
+docs/making-a-tsumego-collection.md  user guide: making, checking and sharing your own collection
+docs/sgf-comment-markers.md    classifier reference: success / failure / neutral markers
+docs/portable-bundles.md       portable collection + progress formats and CLI workflow
+docs/sgf-ff4-assessment.md     FF[4] compliance assessment + tools/assess-ff4.py
+README.zh-CN.md                Chinese overview (same feature set)
+docs/README.zh-CN.md           Chinese guide index; links to the English deep dives
 preview/                       e2e screenshots (gitignored, regenerated)
 dist/                          deployable static site (gitignored, regenerated)
 THIRD_PARTY_NOTICES.md         Go Game Guru attribution, licence and change note
@@ -467,7 +659,7 @@ view, coordinates, markers, ghost stone). `tools/stubs/*` only stub `fs`/`jschar
 
 ```powershell
 npm test              # unit tests (node --test)
-npm run e2e           # 173 real-browser checks in headless Chrome/Edge (needs the sample data)
+npm run e2e           # 257 real-browser checks in headless Chrome/Edge (needs the sample data)
 npm run verify:live   # real Windows launcher lifecycle check (needs the sample data)
 node tools/shot.mjs preview/x.png 1440 1100   # quick screenshot
 ```
@@ -478,7 +670,23 @@ trip, attempt aggregates, prefs), i18n parity, the static server + SSE presence
 channel, the 8 symmetries (bijections/inverses, 23%/11% pickForm buckets + 100k
 sample distribution, transformed crops), next-problem selection (bank order; random
 75/25 branch boundaries, mistake-weighted review pool, roundDone/due/skip rules,
-fallbacks, 20k-draw distribution), and app-version checks.
+fallbacks, 20k-draw distribution), app-version checks, and the shared importer core
+(`tests/collection-core.test.mjs`: UTF-8/GB18030/Big5 decode, strict vs answer-line
+profiles, White-to-play and line-only puzzles, folder→theme/side/goal/difficulty tags and
+taxonomy, prompt fallback `GN`/`EV`→`黑先 · 做活`, preserved neutral terminal comments,
+converted-line solving). E2E additionally checks the top-bar language toggle
+(both options shown in the top-right action cluster next to Library/Settings, active
+highlight, English ⇄ 中文 re-render, `settings.language` saved, and that it is no
+longer in the board footer), the **下一题 / Next problem** button (skipping while
+unsolved records no rating; pressing it on a solved card without a rating records Good
+and advances), and the **in-app Import collection** dialog: synthetic SGF files through
+the real file input, strict vs answer-line preview counts and skip reasons, editable
+name/id, folder-derived tags and taxonomy, IndexedDB persistence after reload,
+solving an imported converted puzzle, **selecting a problem adopting its collection as
+the persisted training scope** (after rating, the next problem stays in the imported
+collection), and removing an imported collection (only imported rows have a Remove
+button; its problems and saved progress are cleared, the scope falls back to All, and
+the removal survives a reload). It also exercises the **Theme** setting: Light default, Medium and Dark applied immediately and saved, colour checks, and switching back to Light.
 
 **Data-dependent tests.** The public repo has no puzzle set, so suites that need
 `problems/problems-data.js` are **skipped automatically**: `tests/data.test.mjs`,
@@ -527,17 +735,31 @@ static host. No build step or server is required there. Things to keep in mind:
 
 - **The public code repo ships without puzzle files.** The workspace build uses the
   imported Go Game Guru set (420 problems, three collections); rerun
-  `tools/import-ggg.mjs` to regenerate it. Other compatible SGF sets (black to play,
-  branching answer tree, explicit success markers) can be imported with
-  `tools/import.mjs`; line-only or differently commented collections are not
-  supported yet.
+  `tools/import-ggg.mjs` to regenerate it. Other SGF sets can be imported in the
+  browser (Library → Import collection) or with `tools/import.mjs`; success markers
+  are required for strict trees and are synthesised by the answer-line profile.
 - Users are **local profiles**, not authenticated accounts: no passwords, roles, or
   server-side isolation; anyone using this browser can switch profiles.
 - No cloud sync / cross-device merge; no PWA service worker yet.
 - No engine check (a local KataGo could be added later) — useful for hints on
   line-only sets, but must stay advisory.
 - Alternative-correct handling relies on the success/failure comment conventions.
-- No in-app SGF import UI yet.
+- **Imported collections** live only in this browser's IndexedDB: there is no cloud
+  sync and no multi-device merge. They can be removed from the Library (✕ next to the
+  row, or **Remove collection** on the set page; confirmation clears their saved
+  progress). Re-importing the same set id in the dialog replaces it. Settings → Export backup only contains
+  player progress (not the imported SGF collections) — export/move collections with
+  the Node portable-bundle tools for now. Per-imported-collection credits are not shown
+  in the footer/About (the built-in Go Game Guru credit stays). There is no browser
+  ZIP/portable-bundle import yet; the picker needs folder input support
+  (Chrome/Edge/Firefox). Tag-filter controls are still future work. `Unknown`
+  placeholders (extra variation lines, missing prompt) are stored but there is no
+  variation editor yet, and unknown variation lines are not accepted as answers while
+  unresolved.
+- The in-app puzzle editor creates new **19×19, black-to-play** puzzles only. It does not
+  edit existing/bundled problems and does not offer arbitrary SGF properties, labels/markup,
+  board sizes or engine analysis. Direct **Save to Library** needs the local Node server
+  (`npm start`/launcher); static hosting falls back to downloading the SGF.
 
 ---
 

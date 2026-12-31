@@ -31,7 +31,7 @@ function ok(cond, msg) {
 
 try {
   await cdp.navigate(base)
-  ok(await cdp.waitFor(`!!window.__tsumego && !!document.querySelector('svg.goban-svg')`, 15000), 'app boots and renders the board')
+  ok(await cdp.waitFor(`!!window.__tsumego && !!document.querySelector('svg.goban-svg')`, 15000), 'app boots straight to the board (no separate language page)')
 
   const state = () => cdp.evaluate(`window.__tsumego.getState()`)
   const next = () => cdp.evaluate(`window.__tsumego.nextAnswer()`)
@@ -66,9 +66,28 @@ try {
   ok((await cdp.evaluate(`document.querySelectorAll('.stone').length`)) > 10, 'setup stones rendered')
   ok((await cdp.evaluate(`document.querySelector('.footer-who').textContent`)).includes('Player 1'), 'footer shows who the current user is')
   ok((await cdp.evaluate(`document.querySelector('.footer-version').textContent`)).includes('Tsumego Trainer'), 'footer shows the app name')
-  ok((await cdp.evaluate(`document.querySelector('.footer-version').textContent`)).includes('v0.2.0'), 'footer shows the app version v0.2.0')
+  ok((await cdp.evaluate(`document.querySelector('.footer-version').textContent`)).includes('v0.3.0'), 'footer shows the app version v0.3.0')
   ok((await cdp.evaluate(`document.querySelector('.footer-credit').textContent`)).includes('Go Game Guru'), 'footer credits the Go Game Guru problem set')
   ok((await cdp.evaluate(`document.querySelector('.footer-credit').getAttribute('href')`)) === 'https://github.com/gogameguru/go-problems', 'footer credit links to the source repository')
+  // ---- bilingual main-page toggle (same segmented style as the Local/Full switch)
+  ok((await cdp.evaluate(`document.querySelectorAll('.lang-switch .view-option').length`)) === 2, 'the main page offers a two-option language toggle (中文 / EN)')
+  ok((await cdp.evaluate(`!!document.querySelector('.topbar .top-actions .lang-switch')`)), 'the language toggle is in the top bar action group, next to Library and Settings')
+  ok((await cdp.evaluate(`!!document.querySelector('.top-actions .lang-switch') && !!document.querySelector('.top-actions [data-action="open-settings"]')`)), 'Library, the language toggle and Settings share the top-right action cluster')
+  ok((await cdp.evaluate(`document.querySelectorAll('.board-foot .lang-switch').length`)) === 0, 'the language toggle is no longer in the board footer')
+  ok(await cdp.evaluate(`document.querySelector('.lang-switch .view-option[data-lang="en"]').classList.contains('is-active') && document.querySelector('.lang-switch .view-option[data-lang="zh"]').getAttribute('aria-pressed') === 'false'`), 'English is highlighted as the current language by default')
+  ok((await cdp.evaluate(`document.querySelector('.turn-chip').textContent`)).includes('Black to play'), 'UI is in English initially')
+  await cdp.clickSelector('.lang-switch [data-lang="zh"]')
+  await sleep(250)
+  st = await state()
+  ok(st.settings.language === 'zh', 'clicking 中文 switches the interface language to Chinese')
+  ok(await cdp.evaluate(`document.querySelector('.lang-switch .view-option[data-lang="zh"]').classList.contains('is-active') && document.querySelector('.lang-switch .view-option[data-lang="en"]').getAttribute('aria-pressed') === 'false'`), '中文 becomes the highlighted current language')
+  ok((await cdp.evaluate(`document.querySelector('.turn-chip').textContent`)).includes('黑先'), 'board UI now shows Chinese labels')
+  await cdp.screenshot(`${SHOTS}/00-language-toggle-zh.png`)
+  await cdp.clickSelector('.lang-switch [data-lang="en"]')
+  await sleep(250)
+  st = await state()
+  ok(st.settings.language === 'en', 'clicking EN switches back to English')
+  ok((await cdp.evaluate(`document.querySelector('.turn-chip').textContent`)).includes('Black to play'), 'board UI is English again')
   await cdp.screenshot(`${SHOTS}/01-initial.png`)
 
   // ---- wrong move → refutation → retry
@@ -91,6 +110,15 @@ try {
   ok(st.hintsUsed === 1, 'hint increments hint count')
   ok(await cdp.evaluate(`!!document.querySelector('.hint-ring')`), 'hint ring is drawn on the board')
   await cdp.screenshot(`${SHOTS}/03-hint.png`)
+  await cdp.key('h', 'KeyH')
+  await sleep(150)
+  st = await state()
+  ok(st.hintsUsed === 1, 'H toggles the hint off without counting another hint')
+  ok(await cdp.evaluate(`!document.querySelector('.hint-ring')`), 'hint ring is hidden by pressing H again')
+  await cdp.key('h', 'KeyH')
+  await sleep(150)
+  st = await state()
+  ok(st.hintsUsed === 1 && await cdp.evaluate(`!!document.querySelector('.hint-ring')`), 'H shows the same hint again without counting it twice')
 
   // ---- solve along the recorded tree
   const steps = await solveCurrent()
@@ -149,23 +177,54 @@ try {
   ok(c3.phase === 'learning' && c3.interval === 0 && c3.due - Date.now() <= 61000, 'Again puts the card into learning, due in ~1 minute')
   ok(st.currentId === 'ggg-easy-004', 'next new card opens after rating Again')
 
-  // ---- library modal: three collections, grouped
+  // ---- library modal: collection selection page → one collection at a time
   await cdp.clickSelector('.topbar [data-action="open-deck"]')
   await sleep(250)
   st = await state()
-  ok(st.modal === 'deck', 'library modal opens')
-  ok((await cdp.evaluate(`document.querySelectorAll('.deck-cell').length`)) === 420, 'library lists exactly 420 problems')
-  ok((await cdp.evaluate(`document.querySelectorAll('.deck-set').length`)) === 3, 'library groups the problems into three collections')
-  ok((await cdp.evaluate(`[...document.querySelectorAll('.deck-set .deck-set-title')].map(e => e.textContent.trim()).join('|')`)) === 'Go Game Guru · Easy|Go Game Guru · Intermediate|Go Game Guru · Hard', 'collections are Easy, Intermediate and Hard')
-  ok((await cdp.evaluate(`[...document.querySelectorAll('.deck-set')].map(s => s.querySelectorAll('.deck-cell').length).join(',')`)) === '140,140,140', 'each collection lists 140 problems')
+  ok(st.modal === 'deck', 'library modal opens on the collection-selection page')
+  ok((await cdp.evaluate(`document.querySelectorAll('.collection-row').length`)) === 3, 'collection selection is a list of three collections')
+  ok((await cdp.evaluate(`[...document.querySelectorAll('.collection-row-title')].map(e => e.textContent.trim()).join('|')`)) === 'Go Game Guru · Easy|Go Game Guru · Intermediate|Go Game Guru · Hard', 'collection list is Easy, Intermediate, Hard in order')
+  ok((await cdp.evaluate(`document.querySelectorAll('.deck-cell').length`)) === 0, 'the collection-selection page shows no puzzle grids')
+  ok((await cdp.evaluate(`document.querySelector('.deck-scope-row strong').textContent`)) === 'All collections', 'training collection starts as All collections')
+  await cdp.screenshot(`${SHOTS}/06-deck.png`)
+  await cdp.clickSelector('.collection-row[data-set="ggg-easy"]')
+  await sleep(200)
+  ok((await cdp.evaluate(`document.querySelectorAll('.deck-cell').length`)) === 140, 'opening Easy shows only its 140 problems')
+  ok((await cdp.evaluate(`document.querySelectorAll('.deck-set').length`)) === 1 && (await cdp.evaluate(`document.querySelector('.deck-set').dataset.set`)) === 'ggg-easy', 'only the chosen collection grid is present')
   ok((await cdp.evaluate(`document.querySelectorAll('.deck-cell.st-scheduled').length`)) === 2, 'two scheduled cells (1d + 3d) coloured')
   ok((await cdp.evaluate(`document.querySelectorAll('.deck-cell.st-learning').length`)) === 1, 'one learning cell coloured')
-  await cdp.screenshot(`${SHOTS}/06-deck.png`)
+  ok(await cdp.evaluate(`!!document.querySelector('[data-action="deck-collections"]')`), 'the puzzle page has a back link to collections')
+  await cdp.screenshot(`${SHOTS}/06b-deck-easy.png`)
+  await cdp.clickSelector('[data-action="deck-collections"]')
+  await sleep(200)
+  ok((await cdp.evaluate(`document.querySelectorAll('.collection-row').length`)) === 3 && (await cdp.evaluate(`document.querySelectorAll('.deck-cell').length`)) === 0, 'the back link returns to the collection list')
+  await cdp.clickSelector('.collection-row[data-set="ggg-hard"]')
+  await sleep(200)
+  ok((await cdp.evaluate(`document.querySelectorAll('.deck-cell').length`)) === 140 && (await cdp.evaluate(`document.querySelector('.deck-set').dataset.set`)) === 'ggg-hard', 'Hard page shows only its 140 problems')
+  // ---- training collection scope
+  await cdp.clickSelector('.deck-train-btn[data-set="ggg-hard"]')
+  await sleep(200)
+  st = await state()
+  ok(st.currentId === 'ggg-hard-001' && st.prefs.collection === 'ggg-hard', 'Train this set restricts the queue to that collection')
+  ok(!(await cdp.evaluate(`!!document.querySelector('.deck-modal')`)), 'Train this set closes the library and opens the first eligible problem')
+  await cdp.clickSelector('.topbar [data-action="open-deck"]')
+  await sleep(250)
+  ok((await cdp.evaluate(`document.querySelector('.deck-scope-row strong').textContent`)) === 'Go Game Guru · Hard', 'library shows the active training collection')
+  ok((await cdp.evaluate(`document.querySelector('.collection-row[data-set="ggg-hard"] .collection-row-badge')?.textContent || ''`)).includes('Training'), 'the active collection is marked in the list')
+  await cdp.clickSelector('.deck-scope-row [data-action="train-set"][data-set="all"]')
+  await sleep(200)
+  st = await state()
+  ok(st.currentId === 'ggg-easy-004' && st.prefs.collection === 'all', 'All collections restores the whole-bank queue')
+  await cdp.clickSelector('.topbar [data-action="open-deck"]')
+  await sleep(250)
+  await cdp.clickSelector('.collection-row[data-set="ggg-easy"]')
+  await sleep(200)
   // pick a multi-move problem for the undo check
   await cdp.clickSelector('.deck-cell[data-id="ggg-easy-028"]')
   await sleep(200)
   st = await state()
   ok(st.currentId === 'ggg-easy-028' && st.modal === null, 'clicking a cell starts that problem and closes the modal')
+  ok(st.prefs.collection === 'ggg-easy', 'picking a Library problem adopts its collection as the training collection')
 
   // ---- undo test (easy-028 has several user moves)
   let a = await next()
@@ -189,10 +248,11 @@ try {
   st = await state()
   ok(st.settings.newPerDay === 20, 'newPerDay setting persists in state')
   ok(st.modal === 'settings', 'settings modal stays open after changing a setting')
-  ok((await cdp.evaluate(`document.querySelector('.modal-version').textContent`)).includes('v0.2.0'), 'settings modal shows the app version')
+  ok((await cdp.evaluate(`document.querySelector('.modal-version').textContent`)).includes('v0.3.0'), 'settings modal shows the app version')
   ok((await cdp.evaluate(`document.querySelector('.settings-modal').textContent`)).includes('An Younggil'), 'settings credits the Go Game Guru authors')
   ok(await cdp.evaluate(`!!document.querySelector('.settings-modal a[href="https://creativecommons.org/licenses/by-nc-sa/4.0/"]')`), 'settings links to the CC BY-NC-SA 4.0 licence')
   ok((await cdp.evaluate(`document.querySelector('select[data-setting="pickMode"]').value`)) === 'sequence', 'next-problem setting defaults to bank order')
+  ok((await cdp.evaluate(`document.querySelector('select[data-setting="collection"]').value`)) === 'ggg-easy', 'settings exposes the training collection adopted from the picked problem')
   await cdp.evaluate(`(() => { const el = document.querySelector('select[data-setting="pickMode"]'); el.value = 'random'; el.dispatchEvent(new Event('change', { bubbles: true })) })()`)
   await sleep(150)
   st = await state()
@@ -212,6 +272,27 @@ try {
   // back to crop
   await cdp.evaluate(`(() => { const el = document.querySelector('select[data-setting="view"]'); el.value = 'crop'; el.dispatchEvent(new Event('change', { bubbles: true })) })()`)
   await sleep(150)
+
+  // ---- themes: Light (default), Medium, Dark — Settings → Theme
+  ok((await cdp.evaluate(`document.querySelector('select[data-setting="theme"]').value`)) === 'light', 'theme setting defaults to Light')
+  ok((await cdp.evaluate(`document.documentElement.dataset.theme`)) === 'light', 'Light theme is applied by default')
+  await cdp.evaluate(`(() => { const el = document.querySelector('select[data-setting="theme"]'); el.value = 'medium'; el.dispatchEvent(new Event('change', { bubbles: true })) })()`)
+  await sleep(200)
+  st = await state()
+  ok(st.settings.theme === 'medium' && (await cdp.evaluate(`document.documentElement.dataset.theme`)) === 'medium', 'Medium theme applies immediately and is saved in settings')
+  ok((await cdp.evaluate(`getComputedStyle(document.querySelector('.card')).backgroundColor`)) === 'rgb(233, 227, 211)', 'Medium theme changes the card surface colour')
+  await cdp.screenshot(`${SHOTS}/34-theme-medium-settings.png`)
+  await cdp.evaluate(`(() => { const el = document.querySelector('select[data-setting="theme"]'); el.value = 'dark'; el.dispatchEvent(new Event('change', { bubbles: true })) })()`)
+  await sleep(200)
+  st = await state()
+  ok(st.settings.theme === 'dark' && (await cdp.evaluate(`document.documentElement.dataset.theme`)) === 'dark', 'Dark theme applies immediately and is saved in settings')
+  ok((await cdp.evaluate(`getComputedStyle(document.body).color`)) === 'rgb(236, 230, 216)', 'Dark theme switches body text to warm ivory')
+  ok((await cdp.evaluate(`getComputedStyle(document.querySelector('.modal')).backgroundColor`)) === 'rgb(31, 40, 35)', 'Dark theme recolours the settings modal')
+  await cdp.screenshot(`${SHOTS}/35-theme-dark-settings.png`)
+  await cdp.evaluate(`(() => { const el = document.querySelector('select[data-setting="theme"]'); el.value = 'light'; el.dispatchEvent(new Event('change', { bubbles: true })) })()`)
+  await sleep(200)
+  st = await state()
+  ok(st.settings.theme === 'light' && (await cdp.evaluate(`document.documentElement.dataset.theme`)) === 'light', 'switching back to Light restores the default theme')
 
   // language → zh
   await cdp.evaluate(`(() => { const el = document.querySelector('select[data-setting="language"]'); el.value = 'zh'; el.dispatchEvent(new Event('change', { bubbles: true })) })()`)
@@ -324,7 +405,7 @@ try {
   await sleep(300)
 
   // view switch: both options are always shown, the active one is the current state
-  ok((await cdp.evaluate(`document.querySelectorAll('.view-option').length`)) === 2, 'the view switch always shows both options (Local + Full board)')
+  ok((await cdp.evaluate(`document.querySelectorAll('.view-switch:not(.lang-switch) .view-option').length`)) === 2, 'the view switch always shows both options (Local + Full board)')
   ok(await cdp.evaluate(`document.querySelector('.view-option[data-view="crop"]').classList.contains('is-active') && document.querySelector('.view-option[data-view="crop"]').getAttribute('aria-pressed') === 'true'`), 'Local is highlighted as the current state by default')
   ok(await cdp.evaluate(`!document.querySelector('.view-option[data-view="full"]').classList.contains('is-active') && document.querySelector('.view-option[data-view="full"]').getAttribute('aria-pressed') === 'false'`), 'Full board stays visible as the other option, not active')
   await cdp.clickSelector('[data-action="set-view"][data-view="full"]')
@@ -486,6 +567,8 @@ try {
   await sleep(200)
   await cdp.clickSelector('.topbar [data-action="open-deck"]')
   await sleep(200)
+  await cdp.clickSelector('.collection-row[data-set="ggg-easy"]')
+  await sleep(200)
   await cdp.clickSelector('.deck-cell[data-id="ggg-easy-001"]')
   await sleep(200)
   st = await state()
@@ -555,6 +638,26 @@ try {
   await cdp.screenshot(`${SHOTS}/18-random-mode.png`)
   await cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: addScript.identifier })
 
+  // ---- "Next problem" button: skip while solving / default Good after solving
+  ok((await cdp.evaluate(`!!document.querySelector('.action-col [data-action="next-problem"]')`)), 'a "Next problem" button is available while solving')
+  ok((await cdp.evaluate(`document.querySelectorAll('.action-col [data-action="next-problem"]').length`)) === 1, 'there is one Next button in the action column')
+  await clickAction('next-problem')
+  st = await state()
+  ok(st.skipped.includes('ggg-easy-090'), 'Next while unsolved skips the current card for this round')
+  ok(!!st.currentId && st.currentId !== 'ggg-easy-090', 'Next while unsolved opens another card')
+  ok(st.cards['ggg-easy-090'].attempts === 3 && st.cards['ggg-easy-090'].mistakesTotal === 5, 'skipping does not change the card rating / attempts')
+  const solvedForNext = st.currentId
+  await solveCurrent()
+  st = await state()
+  ok(st.solved === true && !st.cards[solvedForNext], 'solving alone does not record a rating yet')
+  ok((await cdp.evaluate(`!!document.querySelector('.rating-card [data-action="next-problem"]')`)), 'a "Next problem" button is shown in the rating panel after solving')
+  ok((await cdp.evaluate(`document.querySelector('.rating-card .next-btn').textContent`)).includes('Good'), 'the rating-panel Next button explains it counts as Good when unrated')
+  await clickAction('next-problem')
+  st = await state()
+  ok(st.cards[solvedForNext] && st.cards[solvedForNext].lastRating === 'good', 'Next after solving records the attempt as Good when no rating was chosen')
+  ok(st.cards[solvedForNext].phase === 'review' && st.cards[solvedForNext].interval === 1, 'the default Good rating graduates a new card to a 1-day review')
+  ok(!!st.currentId && st.currentId !== solvedForNext, 'Next after solving opens the following problem')
+
   const exc = cdp.events.filter((e) => e.method === 'Runtime.exceptionThrown')
   ok(exc.length === 0, `no uncaught page exceptions (${exc.length})`)
 
@@ -565,6 +668,109 @@ try {
     ok(!!(await cdp.evaluate(`window.__tsumego.getState().activeUserId`)), 'dist/ build shares the origin storage and has an active user')
     ok((await cdp.evaluate(`window.TSUMEGO_DATA.problems.length`)) === 420, 'dist/ ships the 420-problem Go Game Guru set')
   }
+
+  // ---- in-app SGF folder import: real dialog flow with synthetic files
+  await cdp.clickSelector('.topbar [data-action="open-deck"]')
+  await sleep(200)
+  await cdp.clickSelector('[data-action="open-import"]')
+  await sleep(200)
+  ok(await cdp.evaluate(`!!document.querySelector('.import-modal')`), 'Library opens the Import collection dialog')
+  ok(await cdp.evaluate(`document.querySelector('.import-modal [data-action="import-run"]').disabled`), 'Import is disabled before files are chosen')
+  ok((await cdp.evaluate(`document.querySelector('.import-modal .body-text').textContent`)).includes('nothing is uploaded'), 'import dialog says files stay in the browser')
+  const importFiles = [
+    ['my-test-set/theme-one/0001.sgf', '(;SZ[19]AB[aa][bb]AW[cc][dd]C[黑先白死（初级）];B[ee];W[ff])'],
+    ['my-test-set/theme-one/0002.sgf', '(;SZ[19]AB[aa][bb]AW[cc][dd]C[黑先劫（中级）];B[ee];W[ff])'],
+    ['my-test-set/theme-two/0003.sgf', '(;SZ[19]AB[aa][bb]AW[cc][dd]C[白先活（高级）];W[ee];B[ff]C[Correct])'],
+    ['my-test-set/bad/0004.sgf', '(;SZ[19]AB[aa]AW[bb]C[黑先];B[cc];W[aa]C[Correct])'],
+  ]
+  await cdp.evaluate(`(() => {
+    const files = ${JSON.stringify(importFiles)};
+    const dt = new DataTransfer();
+    for (const [rel, text] of files) {
+      const f = new File([text], rel.split('/').pop(), { type: 'application/x-go-sgf' });
+      Object.defineProperty(f, 'webkitRelativePath', { value: rel });
+      dt.items.add(f);
+    }
+    const inp = document.getElementById('import-folder');
+    inp.files = dt.files;
+    inp.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`)
+  ok(await cdp.waitFor(`!!document.querySelector('.import-preview')`, 15000), 'choosing a folder produces an import preview')
+  await sleep(250)
+  const importStats = () => cdp.evaluate(`Array.from(document.querySelectorAll('.import-preview-grid .import-stat-num')).map((el) => el.textContent.trim())`)
+  ok(JSON.stringify(await importStats()) === JSON.stringify(['4', '1', '1', '1']), 'strict profile preview: 4 SGFs, 1 accepted, 1 White-to-play, 1 theme tag')
+  ok((await cdp.evaluate(`document.querySelector('#import-title').value`)) === 'my-test-set', 'collection name defaults to the picked folder name')
+  ok((await cdp.evaluate(`document.querySelector('#import-set-id').value`)) === 'my-test-set', 'a unique set id is suggested')
+  await cdp.evaluate(`(() => { const el = document.querySelector('#import-profile'); el.value = 'answer-line'; el.dispatchEvent(new Event('change', { bubbles: true })) })()`)
+  await sleep(450)
+  ok(JSON.stringify(await importStats()) === JSON.stringify(['4', '3', '1', '2']), 'answer-line profile preview: 3 accepted (both colours), 1 illegal skipped, 2 theme tags')
+  ok((await cdp.evaluate(`document.querySelector('.import-preview').textContent`)).includes('Answer-line conversions: 3'), 'preview reports the answer-line conversions')
+  ok((await cdp.evaluate(`document.querySelector('.import-preview .form-error') ? true : false`)) === false, 'no error is shown for a partially accepted folder')
+  await cdp.screenshot(`${SHOTS}/21-import-dialog.png`)
+  await clickAction('import-run')
+  await cdp.waitFor(`!!document.querySelector('.deck-modal .deck-single')`, 15000)
+  await sleep(300)
+  st = await state()
+  ok(st.totalProblems === 423 && st.importedCollections.length === 1 && st.importedCollections[0].setId === 'my-test-set' && st.importedCollections[0].count === 3, 'import adds 3 problems to the live bank')
+  ok(st.importedCollections[0].profile === 'answer-line' && st.importedCollections[0].tags === 10, 'imported collection remembers its profile and taxonomy size')
+  ok(st.modal === 'deck' && (await cdp.evaluate(`document.querySelectorAll('.deck-single .deck-cell').length`)) === 3, 'after import the Library shows the new collection with 3 cells')
+  ok((await cdp.evaluate(`document.querySelector('.deck-modal h2').textContent`)).includes('my-test-set'), 'the new collection is titled after the folder')
+  const importedMeta = await cdp.evaluate(`window.__tsumego.getImportedCollection('my-test-set')`)
+  ok(importedMeta.problems.map((p) => p.id).join(',') === 'my-test-set-001,my-test-set-002,my-test-set-003', 'imported ids are stable (setId-NNN)')
+  ok(importedMeta.problems.map((p) => p.primaryTag).join(',') === 'my-test-set-theme-01,my-test-set-theme-01,my-test-set-theme-02', 'sub-folders become theme tags and primaryTag')
+  ok(JSON.stringify(importedMeta.problems[0].tags) === JSON.stringify(['my-test-set-theme-01', 'side-black', 'goal-kill-white', 'level-beginner']), 'folder + side + goal + difficulty tags are attached')
+  ok(JSON.stringify(importedMeta.problems[2].tags) === JSON.stringify(['my-test-set-theme-02', 'side-white', 'goal-live', 'level-advanced']), 'White-to-play problems keep their side tag')
+  ok(importedMeta.taxonomy.tags.some((t) => t.id === 'my-test-set-theme-01' && t.labels.zh === 'theme-one'), 'folder tags have labels and a facet in the taxonomy')
+  await cdp.screenshot(`${SHOTS}/22-imported-library.png`)
+  ok((await cdp.evaluate(`(document.querySelector('.toast') || {}).textContent || ''`)).includes('Imported 3 problems'), 'a toast confirms the import')
+
+  // persistence: IndexedDB survives a reload; the converted line is playable
+  await cdp.reload()
+  ok(await cdp.waitFor(`!!window.__tsumego && !!document.querySelector('svg.goban-svg')`, 15000), 'reload after import boots')
+  st = await state()
+  ok(st.totalProblems === 423 && st.importedCollections.length === 1 && st.importedCollections[0].setId === 'my-test-set', 'imported collection survives a reload (IndexedDB)')
+  await cdp.clickSelector('.topbar [data-action="open-deck"]')
+  await sleep(200)
+  ok((await cdp.evaluate(`Array.from(document.querySelectorAll('.collection-row')).some((r) => r.textContent.includes('my-test-set'))`)), 'the Library lists the imported collection after reload')
+  await cdp.clickSelector('.collection-row[data-set="my-test-set"]')
+  await sleep(200)
+  await cdp.clickSelector('.deck-cell[data-id="my-test-set-001"]')
+  await sleep(250)
+  st = await state()
+  ok(st.currentId === 'my-test-set-001' && st.modal === null, 'clicking an imported cell starts that imported problem')
+  ok(st.prefs.collection === 'my-test-set', 'selecting a problem from an imported collection makes it the training collection')
+  await solveCurrent()
+  st = await state()
+  ok(st.solved === true, 'the answer-line converted imported puzzle can be solved')
+  ok((await cdp.evaluate(`document.querySelector('.answer-cap') ? true : false`)) === false, 'no bogus capture info on the imported result')
+  await clickAction('rate', '[data-rating="good"]')
+  await sleep(250)
+  st = await state()
+  ok(st.prefs.collection === 'my-test-set' && !!st.currentId && st.currentId.startsWith('my-test-set-') && st.currentId !== 'my-test-set-001', 'after rating, the next problem stays in the imported collection')
+
+  // ---- remove an imported collection
+  await cdp.evaluate(`window.confirm = () => true`)
+  await cdp.clickSelector('.topbar [data-action="open-deck"]')
+  await sleep(200)
+  ok(await cdp.evaluate(`Array.from(document.querySelectorAll('.collection-row-wrap')).some((r) => r.querySelector('.collection-row[data-set="my-test-set"]') && !!r.querySelector('.collection-remove'))`), 'the Library shows a Remove button for the imported collection')
+  ok(await cdp.evaluate(`Array.from(document.querySelectorAll('.collection-row[data-set^="ggg-"]')).every((r) => !r.parentElement.querySelector('.collection-remove'))`), 'built-in collections have no Remove button')
+  await cdp.clickSelector('.collection-row-wrap .collection-remove[data-set="my-test-set"]')
+  await sleep(400)
+  st = await state()
+  ok(st.totalProblems === 420 && st.importedCollections.length === 0, 'removing the imported collection deletes its 3 problems from the bank')
+  ok(st.currentId === null && st.finished === true, 'the removed collection\'s active problem is cleared')
+  ok(st.prefs.collection === 'all', 'removing the training collection falls back to All collections')
+  ok(!(await cdp.evaluate(`document.querySelector('.collection-row[data-set="my-test-set"]')`)), 'the collection disappears from the Library list')
+  ok(!!(await cdp.evaluate(`document.querySelector('.modal.deck-modal')`)), 'the Library stays open after removal')
+  ok((await cdp.evaluate(`(document.querySelector('.toast') || {}).textContent || ''`)).includes('Removed'), 'a toast confirms the removal')
+  await cdp.reload()
+  ok(await cdp.waitFor(`!!window.__tsumego && !!document.querySelector('svg.goban-svg')`, 15000), 'reload after removal boots')
+  st = await state()
+  ok(st.totalProblems === 420 && st.importedCollections.length === 0, 'removal survives a reload (IndexedDB)')
+
+  const excAfter = cdp.events.filter((e) => e.method === 'Runtime.exceptionThrown')
+  ok(excAfter.length === 0, `no uncaught page exceptions after importing (${excAfter.length})`)
+
   if (exc.length) console.log(exc.map((e) => e.params.exceptionDetails.exception?.description || e.params.exceptionDetails.text).join('\n'))
 
   console.log(`\nAll ${passed} checks passed. Screenshots in ${SHOTS}/`)

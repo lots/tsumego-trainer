@@ -3,12 +3,17 @@
 // part of the public repo — bring your own, legally redistributable collection).
 // The source library is read-only; outputs live in problems/ only.
 //
-//   node tools/import.mjs --source <dir> [--limit 100]
+//   node tools/import.mjs --source <dir> [--limit 100] [--profile strict|answer-line]
 //                         [--set-id local] [--set-title "My problems"]
 //                         [--add] [--dry-run]
 //
-// A puzzle is kept when it is black to play, has a branching answer tree, its
-// main line ends in an explicit success comment, and every branch is legal.
+// strict (default): keep SGFs the app can judge as-is (both setup colours, a
+// success marker on the main line, every branch legal; Black or White to play,
+// line or branching tree).
+// answer-line: for answer-only books — keep each file's first-child main line
+// and mark its terminal node `Correct` (drops other variations). Encoding is
+// auto-detected (UTF-8, then GB18030/GBK). The same core runs in the browser's
+// Library → Import collection dialog.
 // Without --add the local dataset is replaced by this set. With --add the set
 // is merged into the existing dataset (same --set-id replaces just that set).
 // See docs/adding-puzzle-collections.md for the full guide.
@@ -16,10 +21,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
-import GoBoard from '@sabaki/go-board'
-import {
-  buildPuzzle, nodeMove, firstCorrectChild, mainLineTerminalComment,
-} from '../src/puzzle-model.js'
+import { decodeSgfBytes, convertToAnswerLineSgf, classifySgfForApp } from '../src/collection-core.js'
+import { nodeMove } from '../src/puzzle-model.js'
 
 const ROOT = path.resolve(import.meta.dirname, '..')
 
@@ -28,7 +31,7 @@ function arg(name, fallback) {
   return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : fallback
 }
 
-const USAGE = 'Usage: node tools/import.mjs --source <SGF folder> [--limit 100] [--set-id local] [--set-title "My problems"] [--add] [--dry-run]'
+const USAGE = 'Usage: node tools/import.mjs --source <SGF folder> [--limit 100] [--profile strict|answer-line] [--set-id local] [--set-title "My problems"] [--add] [--dry-run]'
 const SOURCE_ARG = arg('source', '')
 if (!SOURCE_ARG) {
   console.error('Missing --source <dir>.\n' + USAGE)
@@ -38,8 +41,13 @@ const SOURCE = path.resolve(SOURCE_ARG)
 const LIMIT = parseInt(arg('limit', '100'), 10)
 const SET_ID = arg('set-id', 'local')
 const SET_TITLE = arg('set-title', 'My problems')
+const PROFILE = arg('profile', 'strict')
 const ADD = process.argv.includes('--add')
 const DRY_RUN = process.argv.includes('--dry-run')
+if (!['strict', 'answer-line'].includes(PROFILE)) {
+  console.error(`Invalid --profile "${PROFILE}": use strict or answer-line.`)
+  process.exit(1)
+}
 if (!/^[a-zA-Z0-9][a-zA-Z0-9-]*$/.test(SET_ID)) {
   console.error(`Invalid --set-id "${SET_ID}": use letters, digits and dashes only.`)
   process.exit(1)
@@ -57,36 +65,6 @@ function walkSgf(dir) {
     else if (entry.name.toLowerCase().endsWith('.sgf')) out.push(p)
   }
   return out
-}
-
-/** Replay every branch of the puzzle tree; returns list of illegal moves. */
-function checkLegality(puzzle) {
-  const issues = []
-  const start = GoBoard.fromDimensions(puzzle.size)
-  for (const s of puzzle.setup) start.set([s.x, s.y], s.color === 'B' ? 1 : -1)
-  const seen = new Set()
-  ;(function walk(node, board, depth, trail) {
-    const next = (node.children || []).map((child) => {
-      const m = nodeMove(child)
-      if (!m) return [child, board, depth, trail]
-      let nb = board
-      try {
-        nb = board.makeMove(m.color === 'B' ? 1 : -1, [m.x, m.y], {
-          preventOverwrite: true, preventSuicide: true, preventKo: false,
-        })
-      } catch (e) {
-        issues.push({ move: m, depth: depth + 1, error: e.message, trail: [...trail, `${m.color}${m.x},${m.y}`] })
-        return [child, board, depth + 1, trail]
-      }
-      return [child, nb, depth + 1, trail]
-    })
-    for (const [child, nb, d, t] of next) {
-      if (seen.has(child)) continue
-      seen.add(child)
-      walk(child, nb, d, t)
-    }
-  })(puzzle.root, start, 0, [])
-  return issues
 }
 
 function main() {
@@ -128,40 +106,28 @@ function main() {
   const problems = []
   const acceptedFiles = []
   const sgfById = {}
-  const skip = { noSuccess: 0, noBranch: 0, illegal: 0, notBlack: 0 }
+  const skip = { parse: 0, noSuccess: 0, noSetup: 0, illegal: 0, convert: 0, other: 0 }
 
   for (const file of sourceFiles) {
     if (problems.length >= LIMIT) break
     const rel = path.relative(SOURCE, file).split(path.sep).join('/')
-    const sgfText = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')
+    let sgfText
     let puzzle
     try {
-      puzzle = buildPuzzle({ id: rel, sgfText })
+      sgfText = decodeSgfBytes(fs.readFileSync(file)).text
+      if (PROFILE === 'answer-line') sgfText = convertToAnswerLineSgf(sgfText)
+      const res = classifySgfForApp(sgfText)
+      if (!res.ok) {
+        const code = res.codes[0] || 'other'
+        skip[code] = (skip[code] || 0) + 1
+        if (code === 'illegal') console.warn(`  skip (illegal move) ${rel}: ${res.errors[0]}`)
+        continue
+      }
+      puzzle = res.puzzle
     } catch (e) {
-      console.warn(`  skip (parse) ${rel}: ${e.message}`)
-      skip.illegal += 1
-      continue
-    }
-    if (puzzle.toPlay !== 'B') { skip.notBlack += 1; continue }
-
-    // Must have a branching answer tree (wrong-answer refutations included).
-    const pathNodes = [puzzle.root, ...puzzle.mainLine]
-    if (!pathNodes.some((n) => (n.children || []).length > 1)) { skip.noBranch += 1; continue }
-
-    // The main line must end in an explicit success marker so the trainer can
-    // judge the answer unambiguously.
-    const terminalClass = puzzle.meta.get(puzzle.mainLine[puzzle.mainLine.length - 1])?.cls
-    if (terminalClass !== 'success') { skip.noSuccess += 1; continue }
-
-    // Verify setup and every branch.
-    const issues = checkLegality(puzzle)
-    if (issues.length) {
-      console.warn(`  skip (illegal move ×${issues.length}) ${rel}: ${issues[0].error}`)
-      skip.illegal += 1
-      continue
-    }
-    if (!puzzle.setup.some((s) => s.color === 'B') || !puzzle.setup.some((s) => s.color === 'W')) {
-      skip.illegal += 1
+      const code = PROFILE === 'answer-line' ? 'convert' : 'parse'
+      skip[code] = (skip[code] || 0) + 1
+      console.warn(`  skip (${code}) ${rel}: ${e.message}`)
       continue
     }
 

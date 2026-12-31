@@ -5,6 +5,7 @@ import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { saveAuthoredPuzzle } from './authoring.mjs'
 
 const ROOT = path.resolve(import.meta.dirname, '..')
 const TYPES = {
@@ -30,8 +31,49 @@ const TYPES = {
  *   pages open that channel (plain `npm start` / static hosting do not).
  */
 export function startServer(port = 0, options = {}) {
-  const { onLiveClients = null, liveSignal = false } = options
+  const { onLiveClients = null, liveSignal = false, problemsDir = null, authoring = true } = options
+  const authorDir = problemsDir || path.join(ROOT, 'problems')
   const liveClients = new Set()
+  const sendJson = (res, status, body) => {
+    res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
+    res.end(JSON.stringify(body))
+  }
+  const readJsonBody = (req, limit = 2 * 1024 * 1024) => new Promise((resolve, reject) => {
+    let size = 0
+    const chunks = []
+    req.on('data', (chunk) => {
+      size += chunk.length
+      if (size > limit) { reject(new Error('request too large')); req.destroy(); return }
+      chunks.push(chunk)
+    })
+    req.on('end', () => {
+      try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')) } catch (e) { reject(new Error('invalid JSON body')) }
+    })
+    req.on('error', reject)
+  })
+  async function handleAuthorSave(req, res) {
+    // Only same-origin local requests may write; the server is bound to 127.0.0.1.
+    if (req.headers.origin) {
+      let originHost = null
+      try { originHost = new URL(req.headers.origin).host } catch (e) { /* invalid origin */ }
+      if (originHost !== req.headers.host) { sendJson(res, 403, { ok: false, error: 'forbidden origin' }); return }
+    }
+    try {
+      const body = await readJsonBody(req)
+      if (!body || typeof body.sgfText !== 'string' || typeof body.setId !== 'string') {
+        sendJson(res, 400, { ok: false, error: 'sgfText and setId are required' }); return
+      }
+      const result = saveAuthoredPuzzle({
+        problemsDir: authorDir,
+        sgfText: body.sgfText,
+        setId: body.setId,
+        setTitle: typeof body.setTitle === 'string' ? body.setTitle : '',
+      })
+      sendJson(res, 200, { ok: true, ...result })
+    } catch (e) {
+      sendJson(res, 400, { ok: false, error: e.message })
+    }
+  }
   const notifyLive = () => {
     if (!onLiveClients) return
     try { onLiveClients(liveClients.size) } catch (e) { /* ignore listener errors */ }
@@ -40,6 +82,17 @@ export function startServer(port = 0, options = {}) {
     const server = http.createServer((req, res) => {
       try {
         const u = new URL(req.url, 'http://localhost')
+        // Local-only puzzle authoring API (the in-app editor's "Save to Library").
+        // Static dist deployments do not have this endpoint.
+        if (authoring && u.pathname === '/__author/status') {
+          sendJson(res, 200, { ok: true, authoring: true })
+          return
+        }
+        if (authoring && u.pathname === '/__author/save') {
+          if (req.method !== 'POST') { sendJson(res, 405, { ok: false, error: 'POST required' }); return }
+          handleAuthorSave(req, res)
+          return
+        }
         // Server-Sent Events presence channel used by the Windows launcher.
         if (u.pathname === '/__live') {
           res.writeHead(200, {

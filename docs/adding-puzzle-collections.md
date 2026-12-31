@@ -9,7 +9,7 @@ There are two importers:
 | Importer | Use it for |
 |---|---|
 | `tools/import-ggg.mjs` | The canonical **Go Game Guru Weekly Go Problems** set — 420 problems in three collections (easy / intermediate / hard). This is what the README's Quick start uses. |
-| `tools/import.mjs` | Any other compatible SGF folder (black to play, branching answer tree, success comments). This guide covers it and how to add more sets. |
+| `tools/import.mjs` | Any other SGF folder (success markers; either colour; line or tree; `--profile answer-line` for answer-only books). The in-app **Library → Import collection** runs the same core without Node. This guide covers the CLI and how to add sets. |
 
 Both write the generated data into the gitignored `problems/` folder only.
 
@@ -61,33 +61,34 @@ npm start            # http://127.0.0.1:8080/
 The dry run prints how many files would be accepted plus a skip summary:
 
 ```
-skipped: { noSuccess: 12, noBranch: 30, illegal: 2, notBlack: 4 }
+skipped: { parse: 0, noSuccess: 12, noSetup: 2, illegal: 2, convert: 0, other: 0 }
 ```
 
 See [Troubleshooting](#7-troubleshooting) for what those mean.
 
 ### What `tools/import.mjs` accepts
 
-It walks the source folder recursively (subfolders OK), reads every `*.sgf` as
-UTF-8, and keeps a file only when **all** of these hold:
+It walks the source folder recursively (subfolders OK), reads bytes and auto-detects
+UTF-8 / GB18030 / Big5 (`CA[big5]`), and keeps a file only when **all** of these hold:
 
 1. It parses with `@sabaki/sgf` / `@sabaki/go-board`.
-2. It is **black to play**. White-to-play files are currently skipped
-   (`notBlack`); see [section 8](#8-adapting-the-importer-to-a-new-convention).
-3. Both colours have setup stones.
-4. The answer tree branches: some node on the main line has more than one child.
-5. The main line contains a comment classified as **success** by
+2. Both colours have setup stones.
+3. The main line contains a comment classified as **success** by
    `classifyComment()` in `src/puzzle-model.js`: Chinese `恭喜`, `答对`, `佩服`, …, or
    English `Correct` / `Also correct`.
-6. Every move in every branch replays legally.
+4. Every move in every branch replays legally.
 
-Wrong-answer branches are optional per node, but they are what powers refutation
-feedback. Wrong leaves usually end in comments such as `被吃啦`, `失败，重来吧`,
+**Either colour to play** (Black or White) and **one-line or branching** trees are
+accepted. Wrong-answer branches are optional per node, but they are what powers
+refutation feedback. Wrong leaves usually end in comments such as `被吃啦`, `失败，重来吧`,
 `不对`, `不行`; the full keyword lists live in `classifyComment()`.
 
-Line-only collections (one recorded answer, no wrong branches, no success comment)
-are **not** accepted by this importer. Neither are collections using a different
-comment convention — that needs a code change (section 8).
+For answer-only books use `--profile answer-line`: the same core keeps each file's
+first-child main line, drops other variations and puts `Correct` at its terminal node
+(replacing a conflicting terminal comment). This is the same conversion the in-app
+**Library → Import collection** dialog offers (no Node needed; data stays in the
+browser's IndexedDB and sub-folder names become tags). Collections using a different
+success/failure convention still need a code change (section 8).
 
 ### Options (`tools/import.mjs`)
 
@@ -95,6 +96,7 @@ comment convention — that needs a code change (section 8).
 |---|---|---|
 | `--source <dir>` | *(required)* | Folder searched recursively for `*.sgf` |
 | `--limit <n>` | `100` | **Maximum** accepted problems; if fewer match, all matches are imported |
+| `--profile <name>` | `strict` | `strict` = use the SGF answer tree as-is; `answer-line` = keep only the first-child main line and add `Correct` (allows White-to-play) |
 | `--set-id <id>` | `local` | Set folder and id prefix: letters, digits and `-` only |
 | `--set-title <title>` | `My problems` | Title shown in the UI and problem card |
 | `--dry-run` | off | Scan and print counts only; nothing is written |
@@ -224,10 +226,10 @@ and add other sets afterwards with `--add`.
 
 | Bucket | Meaning | What to do |
 |---|---|---|
-| `noSuccess` | The main line has no comment recognised as success | Fix the SGF comment, or extend `classifyComment()`'s success words in `src/puzzle-model.js` |
-| `noBranch` | No node on the main line has more than one child | Line-only sets are unsupported; they need wrong-answer branches (or a different judging model) |
-| `notBlack` | White to play | Currently skipped by the importer; see section 8 |
-| `illegal` | Parse error, an illegal move in some branch, or missing setup colour | Inspect the logged filename/message and repair the SGF |
+| `noSuccess` | The main line has no comment recognised as success | Fix the SGF comment, extend `classifyComment()`'s success words, or use `--profile answer-line` |
+| `noSetup` | A colour has no setup stones | Add `AB[...]` / `AW[...]` to the root |
+| `illegal` | An illegal move in some branch | Inspect the logged filename/message and repair the SGF |
+| `parse` / `convert` | SGF could not be parsed, or the answer-line main line could not be taken (e.g. no moves) | Repair the SGF; check the logged message |
 
 | Symptom | Cause / fix |
 |---|---|
@@ -246,12 +248,10 @@ Maintainer notes; mostly in `tools/import.mjs` unless stated:
 
 - **Success/failure words** are in `src/puzzle-model.js` → `classifyComment()`.
   A child is treated as correct when its subtree contains a success leaf.
-- **White-to-play**: relax the `puzzle.toPlay !== 'B'` gate in `tools/import.mjs`.
-  The puzzle model and solver already read `toPlay`; check the wording of success
-  comments and test a white-to-play card in the browser afterwards.
-- **Line-only sets**: the “correct iff subtree has success” model assumes wrong
-  branches. Supporting a single recorded line needs changes in `src/session.js` and
-  the importer; don't silently treat it as an answer tree.
+- **White-to-play / line-only** are now supported: the shared
+  `src/collection-core.js` accepts either colour and line or tree, and the session
+  already switches on `puzzle.toPlay`. Answer-only books use the `answer-line`
+  profile; remember the UI shows no refutation playback for such sets.
 - **Other board sizes** (13×13 etc.) work when the SGF declares `SZ`; the board view
   uses the puzzle size.
 - **Go Game Guru specifics** live in `tools/import-ggg.mjs` (strict file list,

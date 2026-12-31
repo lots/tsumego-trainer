@@ -1,6 +1,6 @@
 {
   "name": "tsumego-trainer",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "description": "Local-first tsumego (life & death) puzzle trainer with spaced repetition — 420 Go Game Guru problems in three collections",
@@ -16,6 +16,10 @@
   "scripts": {
     "import": "node tools/import.mjs",
     "import:ggg": "node tools/import-ggg.mjs",
+    "export:collection": "node tools/export-collection.mjs",
+    "import:collection": "node tools/import-collection.mjs",
+    "export:progress": "node tools/export-progress.mjs",
+    "import:progress": "node tools/import-progress.mjs",
     "build": "node tools/build.mjs",
     "site": "node tools/build-site.mjs",
     "start": "node tools/serve.mjs",

@@ -13,7 +13,7 @@
 //       stats,      // all-time aggregates
 //       prefs,      // { newPerDay }
 //   } },
-//   settings: { language, view },   // device-level UI preferences
+//   settings: { language, view, theme },   // device-level UI preferences
 // }
 import { normalizeCard, dayKey, computeStreak } from './srs.js'
 
@@ -23,8 +23,8 @@ export const LEGACY_STORAGE_KEY = 'tsumego.v1'
 export const USER_NAME_MAX = 24
 export const NEW_OPTIONS = [5, 10, 15, 20, 30, 50, 0]
 export const USER_COLORS = ['#1f6f5c', '#a87427', '#2f5f8f', '#8a4b7a', '#b0503a', '#3f7d6a', '#5d5b94', '#7c5c34']
-export const DEFAULT_PREFS = Object.freeze({ newPerDay: 10, pickMode: 'sequence' })
-export const DEFAULT_GLOBAL_SETTINGS = Object.freeze({ language: 'auto', view: 'crop' })
+export const DEFAULT_PREFS = Object.freeze({ newPerDay: 10, pickMode: 'sequence', collection: 'all' })
+export const DEFAULT_GLOBAL_SETTINGS = Object.freeze({ language: 'auto', view: 'crop', theme: 'light' })
 const RATINGS = ['again', 'hard', 'good', 'easy']
 const MAX_HISTORY = 500
 
@@ -207,7 +207,9 @@ function sanitizeStats(st) {
 function sanitizePrefs(p) {
   const n = num(isObj(p) ? p.newPerDay : undefined, 10)
   const mode = isObj(p) && ['sequence', 'random'].includes(p.pickMode) ? p.pickMode : 'sequence'
-  return { newPerDay: NEW_OPTIONS.includes(n) ? n : 10, pickMode: mode }
+  const c = isObj(p) ? p.collection : undefined
+  const collection = c === 'all' || (typeof c === 'string' && /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/.test(c)) ? c : 'all'
+  return { newPerDay: NEW_OPTIONS.includes(n) ? n : 10, pickMode: mode, collection }
 }
 
 function sanitizeProgress(p) {
@@ -226,6 +228,7 @@ function sanitizeGlobalSettings(gs) {
   return {
     language: ['auto', 'zh', 'en'].includes(s.language) ? s.language : 'auto',
     view: ['crop', 'full'].includes(s.view) ? s.view : 'crop',
+    theme: ['light', 'medium', 'dark'].includes(s.theme) ? s.theme : 'light',
   }
 }
 

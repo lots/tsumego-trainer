@@ -677,7 +677,7 @@
       function vertexEquals([x1, y1], [x2, y2]) {
         return x1 === x2 && y1 === y2;
       }
-      var GoBoard2 = class _GoBoard {
+      var GoBoard4 = class _GoBoard {
         constructor(signMap = []) {
           this.signMap = signMap;
           this.height = signMap.length;
@@ -887,20 +887,20 @@
           return result.slice(0, count);
         }
       };
-      GoBoard2.fromDimensions = (width, height = null) => {
+      GoBoard4.fromDimensions = (width, height = null) => {
         if (height == null) height = width;
         let signMap = [...Array(height)].map((_) => Array(width).fill(0));
-        return new GoBoard2(signMap);
+        return new GoBoard4(signMap);
       };
-      module.exports = GoBoard2;
+      module.exports = GoBoard4;
     }
   });
 
   // node_modules/@sabaki/go-board/src/main.js
   var require_main3 = __commonJS({
     "node_modules/@sabaki/go-board/src/main.js"(exports, module) {
-      var GoBoard2 = require_GoBoard();
-      module.exports = GoBoard2;
+      var GoBoard4 = require_GoBoard();
+      module.exports = GoBoard4;
     }
   });
 
@@ -923,6 +923,9 @@
     const y = raw.charCodeAt(1) - 97;
     if (x < 0 || y < 0) return null;
     return [x, y];
+  }
+  function pointToSgf(x, y) {
+    return String.fromCharCode(97 + x) + String.fromCharCode(97 + y);
   }
   function nodeMove(node) {
     const d = node && node.data || {};
@@ -1486,8 +1489,8 @@
   var USER_NAME_MAX = 24;
   var NEW_OPTIONS = [5, 10, 15, 20, 30, 50, 0];
   var USER_COLORS = ["#1f6f5c", "#a87427", "#2f5f8f", "#8a4b7a", "#b0503a", "#3f7d6a", "#5d5b94", "#7c5c34"];
-  var DEFAULT_PREFS = Object.freeze({ newPerDay: 10, pickMode: "sequence" });
-  var DEFAULT_GLOBAL_SETTINGS = Object.freeze({ language: "auto", view: "crop" });
+  var DEFAULT_PREFS = Object.freeze({ newPerDay: 10, pickMode: "sequence", collection: "all" });
+  var DEFAULT_GLOBAL_SETTINGS = Object.freeze({ language: "auto", view: "crop", theme: "light" });
   var RATINGS2 = ["again", "hard", "good", "easy"];
   var MAX_HISTORY = 500;
   var num = (v, d = 0) => {
@@ -1664,7 +1667,9 @@
   function sanitizePrefs(p) {
     const n = num(isObj(p) ? p.newPerDay : void 0, 10);
     const mode = isObj(p) && ["sequence", "random"].includes(p.pickMode) ? p.pickMode : "sequence";
-    return { newPerDay: NEW_OPTIONS.includes(n) ? n : 10, pickMode: mode };
+    const c = isObj(p) ? p.collection : void 0;
+    const collection = c === "all" || typeof c === "string" && /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/.test(c) ? c : "all";
+    return { newPerDay: NEW_OPTIONS.includes(n) ? n : 10, pickMode: mode, collection };
   }
   function sanitizeProgress(p) {
     const src = isObj(p) ? p : {};
@@ -1680,7 +1685,8 @@
     const s = isObj(gs) ? gs : {};
     return {
       language: ["auto", "zh", "en"].includes(s.language) ? s.language : "auto",
-      view: ["crop", "full"].includes(s.view) ? s.view : "crop"
+      view: ["crop", "full"].includes(s.view) ? s.view : "crop",
+      theme: ["light", "medium", "dark"].includes(s.theme) ? s.theme : "light"
     };
   }
   function migrateV1(obj, navLang = "en") {
@@ -1934,9 +1940,13 @@
       viewFull: "Full board",
       viewToggleTitle: "Toggle local / full-board view",
       hint: "Hint",
+      hideHint: "Hide hint",
       showSolution: "Show answer",
       undo: "Undo",
       skip: "Skip",
+      nextProblemBtn: "Next problem",
+      nextProblemSub: "unrated \u2192 counts as Good",
+      nextProblemHint: "Next problem: if the puzzle is solved but not rated, the attempt is recorded as Good. While still solving, this skips the card for this round (no rating recorded).",
       retry: "Try again",
       correctShort: "\u2713 Good \u2014 keep going.",
       solvedTitle: "\u2713 Correct!",
@@ -1964,13 +1974,22 @@
       doneTitle: "All done for now",
       doneBody: "Solved today: {n}. Come back tomorrow \u2014 or practise more.",
       doneLimit: "Today\u2019s new-problem allowance ({limit}) is used up.",
-      doneAll: "You have seen every problem in this deck.",
+      doneAll: "You have seen every problem in this training collection.",
       doneSkipped: "{n} skipped \u2014 you can restart this round.",
       doneNextDue: "Next review in about {t}.",
+      doneScope: "Training collection: {name}.",
       restartRound: "Restart this round",
       adjustNew: "Change daily new count",
       openLibrary: "Open library",
       deckTitle: "Library",
+      deckBack: "Collections",
+      deckPickCollection: "Choose a collection \u2014 {n} collections \xB7 {total} problems",
+      deckCollectionsHint: "Choose a collection to see only its problems.",
+      trainingCollection: "Training collection",
+      allCollections: "All collections",
+      trainSet: "Train this set",
+      training: "Training",
+      setCollectionHint: "The Next problem queue, due/new counts and progress follow this collection. The daily new-problem limit still applies across the whole bank. You can also train a collection from its Library page.",
       deckSummary: "{total} problems \xB7 new {new} \xB7 learning {learning} \xB7 review {review}",
       deckLegendNew: "Not seen",
       deckLegendLearning: "Learning",
@@ -1986,6 +2005,11 @@
       langAuto: "Auto",
       setView: "Board view",
       setViewHint: "\u201CLocal\u201D crops to the stones; \u201CFull board\u201D shows all 19 lines.",
+      setTheme: "Theme",
+      themeLight: "Light",
+      themeMedium: "Medium",
+      themeDark: "Dark",
+      setThemeHint: "Device-wide look. Light is the warm-paper default; the wooden board and stones stay the same in every theme.",
       setPickMode: "Next problem",
       pickModeSequence: "Bank order",
       pickModeRandom: "Random: 75% new \xB7 25% mistakes",
@@ -2065,7 +2089,131 @@
       formLabel: "Form",
       currentUserLabel: "User",
       footerNote: "Your progress never leaves this browser.",
-      footerCredit: "Problems: Go Game Guru \xB7 CC BY-NC-SA 4.0"
+      footerCredit: "Problems: Go Game Guru \xB7 CC BY-NC-SA 4.0",
+      editorNew: "New puzzle",
+      editorTitle: "Puzzle editor",
+      editorSubtitle: "Black to play \xB7 19\xD719",
+      editorBoardLabel: "Puzzle board",
+      editorModeSetup: "Set up stones",
+      editorModePlay: "Record moves",
+      editorToolBlack: "Black",
+      editorToolWhite: "White",
+      editorToolErase: "Erase",
+      editorSetupHint: "Click to place the selected stone; click the same stone again or right-click to erase. Then switch to \u201CRecord moves\u201D.",
+      editorPlayHint: "Click an empty point to add the next move. Play a different move from an earlier position to create a variation.",
+      editorTree: "Move tree",
+      editorAtRoot: "Starting position",
+      editorMoveInfo: "Move {n}: {color} {coord}",
+      editorColorB: "Black",
+      editorColorW: "White",
+      editorNavFirst: "Start",
+      editorNavBack: "Back",
+      editorNavNext: "Next",
+      editorUndo: "Undo",
+      editorRedo: "Redo",
+      editorVariations: "Next moves / variations",
+      editorNoChildren: "No moves from here yet. Switch to \u201CRecord moves\u201D and click the board.",
+      editorMain: "main",
+      editorGoChild: "Go to this move",
+      editorMakeMain: "Make main line",
+      editorDeleteBranch: "Delete this branch",
+      editorDeleteCurrent: "Delete this move & below",
+      editorPrompt: "Task prompt (root comment)",
+      editorComment: "Comment",
+      editorPromptHint: "Shown as the task. It must not contain a \u201CCorrect\u201D marker.",
+      editorCommentHint: "Shown after solving or as feedback. Mark a node when it is a correct answer.",
+      editorMarkCorrect: "\u2713 Correct",
+      editorMarkAlso: "Also correct",
+      editorMarkClear: "Clear marker",
+      editorClass: "Classifier",
+      editorClassSuccess: "correct",
+      editorClassFailure: "failure",
+      editorClassNeutral: "neutral",
+      editorCheck: "Check before saving",
+      editorReady: "Ready to save.",
+      editorErrParse: "Could not parse the generated SGF: {detail}",
+      editorErrRootSuccess: "The task prompt contains a correct marker; remove it from the root comment.",
+      editorErrSetupBlack: "Place at least one black setup stone.",
+      editorErrSetupWhite: "Place at least one white setup stone.",
+      editorErrNoMoves: "Record at least one move.",
+      editorErrNotBlack: "The puzzle must be Black to play.",
+      editorErrNoSuccess: "No success marker found. Mark a correct line end with \u201CCorrect\u201D.",
+      editorErrMainNotSuccess: "The main line must end at a node marked \u201CCorrect\u201D (or \u201CAlso correct\u201D).",
+      editorErrNoBranch: "Add another branch on the main line \u2014 a wrong move (or a second correct move).",
+      editorErrSuccessChildren: "A node marked correct still has moves below it. Delete them or move the marker to the end.",
+      editorErrIllegal: "Illegal move in the tree: {detail}",
+      editorErrGeneric: "The puzzle is not ready yet.",
+      editorWarnNoWrong: "No wrong branch yet: wrong attempts will only say \u201Cnot in the solution\u201D. Add a tempting wrong alternative for feedback.",
+      editorSave: "Save",
+      editorSaveTo: "Save into set",
+      editorNewSetOption: "New set\u2026",
+      editorSetId: "Set id",
+      editorSetTitle: "Set title",
+      editorSetIdHint: "Letters, digits and dashes only (used in problem ids).",
+      editorSaveLibrary: "Save to Library",
+      editorDownload: "Download SGF",
+      editorSaving: "Saving\u2026",
+      editorServerChecking: "Checking the local authoring server\u2026",
+      editorServerUnavailable: "Local save is unavailable here. Download the SGF, or run the app with npm start.",
+      editorServerAvailable: "Local authoring is available: Save to Library writes directly into problems/.",
+      editorSaved: "Saved as {id}. Reloading the app\u2026",
+      editorSaveFailed: "Save failed: {msg}",
+      editorErrSetId: "Set id: use letters, digits and dashes only.",
+      editorErrSetTitle: "Enter a title for the new set.",
+      editorDownloaded: "SGF downloaded. Add it with the import command, or use npm start to save directly.",
+      editorDiscardConfirm: "Discard this unsaved puzzle?",
+      editorAfterSuccess: "This node is marked correct; the trainer ends here. Clear the marker before adding more moves.",
+      editorInvalidPosition: "The current position has an illegal move: {detail}",
+      editorOccupied: "That point is already occupied.",
+      editorIllegal: "Illegal move: {detail}",
+      editorOutOfBoard: "That point is outside the board.",
+      importCollection: "Import collection",
+      importCollectionSub: "Add a folder of SGF puzzles to your library",
+      importIntro: "Pick a folder of .sgf files (sub-folders are scanned). Everything stays in this browser; nothing is uploaded. Sub-folder names become theme tags; progress of existing problems is not changed.",
+      importChooseFolder: "Choose folder\u2026",
+      importFileSummary: "{n} SGF files \xB7 folder \u201C{folder}\u201D",
+      importName: "Collection name",
+      importSetId: "Collection id",
+      importSetIdHint: "Letters, digits and dashes only; used in problem ids. It can not be changed later yet.",
+      importDefaultTitle: "Imported collection",
+      importProfile: "Conversion profile",
+      importProfileStrict: "Strict \u2014 use the SGF answer tree as-is",
+      importProfileAnswerLine: "Answer lines \u2014 keep the main line, add a Correct marker",
+      importProfileStrictHint: "Keeps files only if they already have a success marker, both setup colours and legal moves. Both colours to play and one-line trees are accepted.",
+      importProfileAnswerLineHint: "For answer-only books: keeps each file\u2019s first-child main line only, drops other variations, marks the end as Correct, and accepts either colour to play.",
+      importStatScanned: "SGF files",
+      importStatAccepted: "Importable",
+      importStatWhite: "White to play",
+      importStatThemes: "Theme tags",
+      importPreviewLine: "Answer-line conversions: {converted} \xB7 linear trees: {linear} \xB7 taxonomy tags: {tags}",
+      importUnknownVariations: "{lines} unlabelled variation line(s) in {files} file(s) \u2192 stored with outcome placeholder \u201CUnknown\u201D (not judged yet)",
+      importPromptPlaceholders: "{n} problem(s) with no prompt use the placeholder \u201CUnknown\u201D (tag: goal-unknown)",
+      unknownVariationsNote: "{n} other variation line(s) are stored with outcome \u201CUnknown\u201D \u2014 not judged yet.",
+      importSkippedSummary: "{n} skipped:",
+      importSkippedMore: "\u2026and {n} more",
+      importSkipParse: "SGF parse error",
+      importSkipNoSuccess: "No success marker",
+      importSkipNoSetup: "Missing black/white setup stones",
+      importSkipIllegal: "Illegal move",
+      importSkipConvert: "Cannot take a main line",
+      importSkipEncoding: "Cannot decode text",
+      importSkipOther: "Rejected",
+      importNoAccepted: "No files can be imported with this profile. Try the other conversion profile.",
+      importChooseFirst: "Choose a folder of SGF files first.",
+      importNoSgf: "No .sgf files were found in that folder.",
+      importIdInvalid: "Collection id must start with a letter or digit and use only letters, digits and dashes (max 64).",
+      importIdBuiltin: "The id \u201C{id}\u201D belongs to a built-in collection. Choose another id.",
+      importReplaceConfirm: "An imported collection with id \u201C{id}\u201D already exists (\u201C{title}\u201D). Replace it? Old problem ids/progress that no longer exist will be removed.",
+      importRun: "Import {n} problems",
+      importScanning: "Working\u2026",
+      importReadError: "Could not read the files: {message}",
+      importError: "Import failed: {message}",
+      importStoreError: "Could not save to this browser\u2019s storage: {message}",
+      importDoneToast: "Imported {n} problems into \u201C{title}\u201D.",
+      removeCollection: "Remove collection",
+      removeImportedConfirm: "Remove the imported collection \u201C{title}\u201D ({n} problems)? This deletes it from this browser and clears its saved progress. Built-in collections are not affected.",
+      removeImportedFailed: "Could not remove the collection: {message}",
+      removeImportedDone: "Removed \u201C{title}\u201D."
     },
     zh: {
       tagline: "\u6B7B\u6D3B\u9898 \xB7 \u6BCF\u5929\u4E00\u70B9",
@@ -2105,9 +2253,13 @@
       viewFull: "\u5168\u76D8",
       viewToggleTitle: "\u5207\u6362\u5C40\u90E8 / \u5168\u76D8\u89C6\u56FE",
       hint: "\u63D0\u793A",
+      hideHint: "\u9690\u85CF\u63D0\u793A",
       showSolution: "\u770B\u7B54\u6848",
       undo: "\u64A4\u9500",
       skip: "\u8DF3\u8FC7",
+      nextProblemBtn: "\u4E0B\u4E00\u9898",
+      nextProblemSub: "\u672A\u8BC4\u4EF7\u6309\u300C\u4F1A\u4E86\u300D\u8BB0\u5F55",
+      nextProblemHint: "\u4E0B\u4E00\u9898\uFF1A\u5DF2\u89E3\u51FA\u4F46\u672A\u8BC4\u4EF7\u65F6\uFF0C\u6309\u300C\u4F1A\u4E86\u300D\u8BB0\u5F55\u672C\u6B21\u6210\u7EE9\uFF1B\u8FD8\u6CA1\u89E3\u51FA\u65F6\uFF0C\u8DF3\u8FC7\u672C\u9898\uFF08\u672C\u8F6E\u4E0D\u518D\u51FA\u73B0\uFF0C\u4E0D\u8BB0\u5F55\u8BC4\u4EF7\uFF09\u3002",
       retry: "\u518D\u8BD5\u4E00\u6B21",
       correctShort: "\u2713 \u597D\u68CB\uFF0C\u7EE7\u7EED\u3002",
       solvedTitle: "\u2713 \u6B63\u89E3\uFF01",
@@ -2135,13 +2287,22 @@
       doneTitle: "\u4ECA\u5929\u7684\u7EC3\u4E60\u5B8C\u6210\u4E86",
       doneBody: "\u4ECA\u5929\u5DF2\u89E3 {n} \u9898\u3002\u660E\u5929\u518D\u6765\uFF0C\u6216\u8005\u7EE7\u7EED\u591A\u7EC3\u4E00\u70B9\u3002",
       doneLimit: "\u4ECA\u65E5\u65B0\u9898\u989D\u5EA6\uFF08{limit} \u9898\uFF09\u5DF2\u7528\u5B8C\u3002",
-      doneAll: "\u9898\u5E93\u91CC\u7684\u9898\u90FD\u7EC3\u8FC7\u4E86\u3002",
+      doneAll: "\u5F53\u524D\u8BAD\u7EC3\u8303\u56F4\u91CC\u7684\u9898\u90FD\u7EC3\u8FC7\u4E86\u3002",
       doneSkipped: "\u6709 {n} \u9898\u88AB\u8DF3\u8FC7\uFF0C\u53EF\u4EE5\u91CD\u65B0\u5F00\u59CB\u672C\u8F6E\u3002",
       doneNextDue: "\u4E0B\u4E00\u5F20\u7EA6 {t} \u540E\u5230\u671F\u3002",
+      doneScope: "\u5F53\u524D\u8BAD\u7EC3\u9898\u5E93\uFF1A{name}\u3002",
       restartRound: "\u91CD\u65B0\u5F00\u59CB\u672C\u8F6E",
       adjustNew: "\u8C03\u6574\u6BCF\u65E5\u65B0\u9898",
       openLibrary: "\u6253\u5F00\u9898\u5E93",
       deckTitle: "\u9898\u5E93",
+      deckBack: "\u9898\u5E93\u5217\u8868",
+      deckPickCollection: "\u9009\u62E9\u9898\u5E93 \u2014 {n} \u4E2A\u9898\u5E93 \xB7 \u5171 {total} \u9898",
+      deckCollectionsHint: "\u9009\u62E9\u9898\u5E93\uFF0C\u53EA\u67E5\u770B\u5176\u4E2D\u7684\u9898\u76EE\u3002",
+      trainingCollection: "\u8BAD\u7EC3\u9898\u5E93",
+      allCollections: "\u5168\u90E8\u9898\u5E93",
+      trainSet: "\u7EC3\u8FD9\u4E2A\u9898\u5E93",
+      training: "\u8BAD\u7EC3\u4E2D",
+      setCollectionHint: "\u201C\u4E0B\u4E00\u9898\u201D\u3001\u5230\u671F/\u65B0\u9898\u6570\u91CF\u548C\u8FDB\u5EA6\u90FD\u6309\u5F53\u524D\u8BAD\u7EC3\u9898\u5E93\u8BA1\u7B97\uFF1B\u6BCF\u65E5\u65B0\u9898\u989D\u5EA6\u4ECD\u6309\u6574\u4E2A\u9898\u5E93\u5171\u4EAB\u3002\u4E5F\u53EF\u4EE5\u5728\u9898\u5E93\u4E2D\u6253\u5F00\u67D0\u4E2A\u9898\u5E93\u540E\u70B9\u201C\u7EC3\u8FD9\u4E2A\u9898\u5E93\u201D\u3002",
       deckSummary: "\u5171 {total} \u9898 \xB7 \u672A\u7EC3 {new} \xB7 \u5B66\u4E60\u4E2D {learning} \xB7 \u590D\u4E60\u4E2D {review}",
       deckLegendNew: "\u672A\u7EC3",
       deckLegendLearning: "\u5B66\u4E60\u4E2D",
@@ -2157,6 +2318,11 @@
       langAuto: "\u8DDF\u968F\u6D4F\u89C8\u5668",
       setView: "\u68CB\u76D8\u89C6\u56FE",
       setViewHint: "\u300C\u5C40\u90E8\u300D\u6309\u68CB\u5B50\u8303\u56F4\u88C1\u526A\uFF1B\u300C\u5168\u76D8\u300D\u663E\u793A\u5B8C\u6574 19 \u8DEF\u3002",
+      setTheme: "\u4E3B\u9898",
+      themeLight: "\u6D45\u8272",
+      themeMedium: "\u4E2D\u95F4\u8272",
+      themeDark: "\u6DF1\u8272",
+      setThemeHint: "\u6574\u4E2A\u8BBE\u5907\u7684\u5916\u89C2\u4E3B\u9898\uFF0C\u9ED8\u8BA4\u662F\u6D45\u8272\uFF1B\u68CB\u76D8\u6728\u8272\u4E0E\u68CB\u5B50\u5728\u5404\u4E3B\u9898\u4E0B\u4FDD\u6301\u4E00\u81F4\u3002",
       setPickMode: "\u4E0B\u4E00\u9898",
       pickModeSequence: "\u9898\u5E93\u987A\u5E8F",
       pickModeRandom: "\u968F\u673A\uFF1A\u65B0\u9898 75% \xB7 \u9519\u9898 25%",
@@ -2236,7 +2402,131 @@
       formLabel: "\u5F62\u6001",
       currentUserLabel: "\u5F53\u524D\u7528\u6237",
       footerNote: "\u5B66\u4E60\u8FDB\u5EA6\u4E0D\u4F1A\u79BB\u5F00\u4F60\u7684\u6D4F\u89C8\u5668\u3002",
-      footerCredit: "\u9898\u76EE\uFF1AGo Game Guru \xB7 CC BY-NC-SA 4.0"
+      footerCredit: "\u9898\u76EE\uFF1AGo Game Guru \xB7 CC BY-NC-SA 4.0",
+      editorNew: "\u65B0\u5EFA\u9898\u76EE",
+      editorTitle: "\u9898\u76EE\u7F16\u8F91\u5668",
+      editorSubtitle: "\u9ED1\u5148 \xB7 19\xD719",
+      editorBoardLabel: "\u7F16\u8F91\u68CB\u76D8",
+      editorModeSetup: "\u6446\u653E\u68CB\u5B50",
+      editorModePlay: "\u8BB0\u5F55\u7740\u6CD5",
+      editorToolBlack: "\u9ED1",
+      editorToolWhite: "\u767D",
+      editorToolErase: "\u64E6\u9664",
+      editorSetupHint: "\u70B9\u51FB\u7A7A\u70B9\u6446\u653E\u6240\u9009\u68CB\u5B50\uFF1B\u518D\u6B21\u70B9\u51FB\u540C\u8272\u68CB\u5B50\u6216\u53F3\u952E\u53EF\u79FB\u9664\u3002\u6446\u597D\u540E\u5207\u5230\u201C\u8BB0\u5F55\u7740\u6CD5\u201D\u3002",
+      editorPlayHint: "\u70B9\u51FB\u7A7A\u70B9\u6DFB\u52A0\u4E0B\u4E00\u624B\uFF1B\u56DE\u5230\u524D\u9762\u7684\u5C40\u9762\u8D70\u53E6\u4E00\u624B\u5373\u53EF\u5F62\u6210\u53D8\u5316\u3002",
+      editorTree: "\u7740\u6CD5\u6811",
+      editorAtRoot: "\u8D77\u59CB\u5C40\u9762",
+      editorMoveInfo: "\u7B2C {n} \u624B\uFF1A{color} {coord}",
+      editorColorB: "\u9ED1",
+      editorColorW: "\u767D",
+      editorNavFirst: "\u5F00\u5934",
+      editorNavBack: "\u4E0A\u4E00\u624B",
+      editorNavNext: "\u4E0B\u4E00\u624B",
+      editorUndo: "\u64A4\u9500",
+      editorRedo: "\u91CD\u505A",
+      editorVariations: "\u4E0B\u4E00\u624B / \u53D8\u5316",
+      editorNoChildren: "\u8FD9\u91CC\u8FD8\u6CA1\u6709\u540E\u7EED\u7740\u6CD5\u3002\u5207\u5230\u201C\u8BB0\u5F55\u7740\u6CD5\u201D\u540E\u70B9\u51FB\u68CB\u76D8\u3002",
+      editorMain: "\u4E3B\u7EBF",
+      editorGoChild: "\u8DF3\u5230\u8FD9\u4E00\u624B",
+      editorMakeMain: "\u8BBE\u4E3A\u4E3B\u7EBF",
+      editorDeleteBranch: "\u5220\u9664\u8FD9\u4E00\u652F",
+      editorDeleteCurrent: "\u5220\u9664\u8FD9\u4E00\u624B\u53CA\u4EE5\u4E0B",
+      editorPrompt: "\u9898\u76EE\u63D0\u793A\uFF08\u6839\u6CE8\u91CA\uFF09",
+      editorComment: "\u6CE8\u91CA",
+      editorPromptHint: "\u663E\u793A\u4E3A\u9898\u76EE\u63D0\u793A\uFF0C\u4E0D\u8981\u5305\u542B\u201CCorrect\u201D\u7B49\u6210\u529F\u6807\u8BB0\u3002",
+      editorCommentHint: "\u89E3\u9898\u540E\u663E\u793A\u6216\u4F5C\u4E3A\u53CD\u9988\u8BF4\u660E\uFF1B\u6B63\u786E\u5206\u652F\u7684\u7EC8\u70B9\u8BF7\u6807\u8BB0\u4E3A\u6B63\u786E\u3002",
+      editorMarkCorrect: "\u2713 \u6B63\u786E",
+      editorMarkAlso: "\u4E5F\u7B97\u6B63\u786E",
+      editorMarkClear: "\u6E05\u9664\u6807\u8BB0",
+      editorClass: "\u5206\u7C7B\u7ED3\u679C",
+      editorClassSuccess: "\u6B63\u786E",
+      editorClassFailure: "\u5931\u8D25",
+      editorClassNeutral: "\u4E2D\u6027",
+      editorCheck: "\u4FDD\u5B58\u524D\u68C0\u67E5",
+      editorReady: "\u53EF\u4EE5\u4FDD\u5B58\u4E86\u3002",
+      editorErrParse: "\u65E0\u6CD5\u89E3\u6790\u751F\u6210\u7684 SGF\uFF1A{detail}",
+      editorErrRootSuccess: "\u9898\u76EE\u63D0\u793A\u4E2D\u542B\u6709\u6210\u529F\u6807\u8BB0\uFF0C\u8BF7\u4ECE\u6839\u6CE8\u91CA\u4E2D\u5220\u6389\u3002",
+      editorErrSetupBlack: "\u81F3\u5C11\u8981\u6446\u4E00\u9897\u9ED1\u5B50\u3002",
+      editorErrSetupWhite: "\u81F3\u5C11\u8981\u6446\u4E00\u9897\u767D\u5B50\u3002",
+      editorErrNoMoves: "\u81F3\u5C11\u8981\u8BB0\u5F55\u4E00\u624B\u68CB\u3002",
+      editorErrNotBlack: "\u9898\u76EE\u5FC5\u987B\u662F\u9ED1\u5148\u3002",
+      editorErrNoSuccess: "\u6CA1\u6709\u627E\u5230\u6210\u529F\u6807\u8BB0\u3002\u8BF7\u628A\u6B63\u786E\u5206\u652F\u7684\u7EC8\u70B9\u6807\u8BB0\u4E3A\u201C\u6B63\u786E\u201D\u3002",
+      editorErrMainNotSuccess: "\u4E3B\u7EBF\u6700\u540E\u4E00\u624B\u5FC5\u987B\u6807\u8BB0\u4E3A\u201C\u6B63\u786E\u201D\u6216\u201C\u4E5F\u7B97\u6B63\u786E\u201D\u3002",
+      editorErrNoBranch: "\u4E3B\u7EBF\u4E0A\u8FD8\u9700\u8981\u4E00\u4E2A\u5206\u652F\u2014\u2014\u4E00\u4E2A\u9519\u8BEF\u7740\u6CD5\uFF08\u6216\u7B2C\u4E8C\u4E2A\u6B63\u786E\u7740\u6CD5\uFF09\u3002",
+      editorErrSuccessChildren: "\u6807\u8BB0\u4E3A\u6B63\u786E\u7684\u8282\u70B9\u4E0B\u9762\u8FD8\u6709\u7740\u6CD5\u3002\u8BF7\u5220\u9664\uFF0C\u6216\u628A\u6807\u8BB0\u79FB\u5230\u7EC8\u70B9\u3002",
+      editorErrIllegal: "\u6811\u4E2D\u6709\u975E\u6CD5\u7740\u6CD5\uFF1A{detail}",
+      editorErrGeneric: "\u9898\u76EE\u5C1A\u672A\u51C6\u5907\u597D\u3002",
+      editorWarnNoWrong: "\u8FD8\u6CA1\u6709\u9519\u8BEF\u5206\u652F\uFF1A\u8D70\u9519\u65F6\u53EA\u4F1A\u63D0\u793A\u201C\u4E0D\u5728\u89E3\u7B54\u4E2D\u201D\u3002\u5EFA\u8BAE\u52A0\u4E00\u4E2A\u8BF1\u4EBA\u7684\u9519\u8BEF\u7740\u6CD5\u4F5C\u4E3A\u53CD\u9988\u3002",
+      editorSave: "\u4FDD\u5B58",
+      editorSaveTo: "\u4FDD\u5B58\u5230\u9898\u5E93",
+      editorNewSetOption: "\u65B0\u5EFA\u9898\u5E93\u2026",
+      editorSetId: "\u9898\u5E93 ID",
+      editorSetTitle: "\u9898\u5E93\u540D\u79F0",
+      editorSetIdHint: "\u53EA\u80FD\u4F7F\u7528\u5B57\u6BCD\u3001\u6570\u5B57\u548C\u77ED\u6A2A\u7EBF\uFF08\u7528\u4E8E\u9898\u76EE ID\uFF09\u3002",
+      editorSaveLibrary: "\u4FDD\u5B58\u5230\u9898\u5E93",
+      editorDownload: "\u4E0B\u8F7D SGF",
+      editorSaving: "\u6B63\u5728\u4FDD\u5B58\u2026",
+      editorServerChecking: "\u6B63\u5728\u68C0\u67E5\u672C\u5730\u5199\u4F5C\u670D\u52A1\u2026",
+      editorServerUnavailable: "\u8FD9\u91CC\u65E0\u6CD5\u76F4\u63A5\u4FDD\u5B58\u5230\u9898\u5E93\u3002\u8BF7\u4E0B\u8F7D SGF\uFF0C\u6216\u7528 npm start \u8FD0\u884C\u5E94\u7528\u3002",
+      editorServerAvailable: "\u672C\u5730\u5199\u4F5C\u53EF\u7528\uFF1A\u201C\u4FDD\u5B58\u5230\u9898\u5E93\u201D\u4F1A\u76F4\u63A5\u5199\u5165 problems/\u3002",
+      editorSaved: "\u5DF2\u4FDD\u5B58\u4E3A {id}\uFF0C\u6B63\u5728\u5237\u65B0\u5E94\u7528\u2026",
+      editorSaveFailed: "\u4FDD\u5B58\u5931\u8D25\uFF1A{msg}",
+      editorErrSetId: "\u9898\u5E93 ID\uFF1A\u53EA\u80FD\u4F7F\u7528\u5B57\u6BCD\u3001\u6570\u5B57\u548C\u77ED\u6A2A\u7EBF\u3002",
+      editorErrSetTitle: "\u8BF7\u8F93\u5165\u65B0\u9898\u5E93\u7684\u540D\u79F0\u3002",
+      editorDownloaded: "SGF \u5DF2\u4E0B\u8F7D\u3002\u53EF\u7528\u5BFC\u5165\u547D\u4EE4\u6DFB\u52A0\uFF0C\u6216\u7528 npm start \u76F4\u63A5\u4FDD\u5B58\u3002",
+      editorDiscardConfirm: "\u653E\u5F03\u8FD9\u4E2A\u5C1A\u672A\u4FDD\u5B58\u7684\u9898\u76EE\uFF1F",
+      editorAfterSuccess: "\u8FD9\u4E2A\u8282\u70B9\u5DF2\u6807\u8BB0\u4E3A\u6B63\u786E\uFF0C\u8BAD\u7EC3\u5668\u4F1A\u5728\u8FD9\u91CC\u7ED3\u675F\u3002\u7EE7\u7EED\u6DFB\u52A0\u7740\u6CD5\u524D\u8BF7\u5148\u6E05\u9664\u6807\u8BB0\u3002",
+      editorInvalidPosition: "\u5F53\u524D\u5C40\u9762\u6709\u975E\u6CD5\u7740\u6CD5\uFF1A{detail}",
+      editorOccupied: "\u8BE5\u70B9\u5DF2\u6709\u68CB\u5B50\u3002",
+      editorIllegal: "\u975E\u6CD5\u7740\u6CD5\uFF1A{detail}",
+      editorOutOfBoard: "\u8BE5\u70B9\u8D85\u51FA\u68CB\u76D8\u3002",
+      importCollection: "\u5BFC\u5165\u9898\u96C6",
+      importCollectionSub: "\u628A\u6587\u4EF6\u5939\u91CC\u7684 SGF \u9898\u76EE\u52A0\u5165\u9898\u5E93",
+      importIntro: "\u9009\u62E9\u4E00\u4E2A\u5305\u542B .sgf \u6587\u4EF6\u7684\u6587\u4EF6\u5939\uFF08\u4F1A\u9012\u5F52\u626B\u63CF\u5B50\u6587\u4EF6\u5939\uFF09\u3002\u6240\u6709\u5185\u5BB9\u53EA\u4FDD\u5B58\u5728\u672C\u6D4F\u89C8\u5668\uFF0C\u4E0D\u4F1A\u4E0A\u4F20\u3002\u5B50\u6587\u4EF6\u5939\u540D\u4F1A\u6210\u4E3A\u4E3B\u9898\u6807\u7B7E\uFF1B\u5DF2\u6709\u9898\u76EE\u7684\u8FDB\u5EA6\u4E0D\u4F1A\u6539\u53D8\u3002",
+      importChooseFolder: "\u9009\u62E9\u6587\u4EF6\u5939\u2026",
+      importFileSummary: "\u627E\u5230 {n} \u4E2A SGF \u6587\u4EF6 \xB7 \u6587\u4EF6\u5939\u201C{folder}\u201D",
+      importName: "\u9898\u96C6\u540D\u79F0",
+      importSetId: "\u9898\u96C6 ID",
+      importSetIdHint: "\u4EC5\u9650\u5B57\u6BCD\u3001\u6570\u5B57\u548C\u77ED\u6A2A\u7EBF\uFF0C\u4F1A\u7528\u4E8E\u9898\u76EE ID\uFF1B\u76EE\u524D\u6682\u4E0D\u652F\u6301\u4E4B\u540E\u4FEE\u6539\u3002",
+      importDefaultTitle: "\u5BFC\u5165\u7684\u9898\u96C6",
+      importProfile: "\u8F6C\u6362\u65B9\u5F0F",
+      importProfileStrict: "\u4E25\u683C\u2014\u2014\u6309 SGF \u539F\u6709\u7B54\u6848\u6811",
+      importProfileAnswerLine: "\u7B54\u6848\u4E3B\u7EBF\u2014\u2014\u53EA\u4FDD\u7559\u4E3B\u7EBF\u5E76\u8865\u4E0A\u201C\u6B63\u786E\u201D\u6807\u8BB0",
+      importProfileStrictHint: "\u53EA\u4FDD\u7559\u5DF2\u6709\u201C\u6B63\u786E\u201D\u6807\u8BB0\u3001\u53CC\u65B9\u6446\u5B50\u9F50\u5168\u4E14\u6240\u6709\u7740\u6CD5\u5408\u6CD5\u7684\u6587\u4EF6\uFF1B\u9ED1\u5148/\u767D\u5148\u3001\u5355\u7EBF\u6216\u5206\u652F\u6811\u90FD\u53EF\u4EE5\u3002",
+      importProfileAnswerLineHint: "\u9002\u7528\u4E8E\u53EA\u6709\u7B54\u6848\u7684\u6B7B\u6D3B\u4E66\uFF1A\u6BCF\u4E2A\u6587\u4EF6\u53EA\u4FDD\u7559\u7B2C\u4E00\u6761\u4E3B\u7EBF\u3001\u4E22\u5F03\u5176\u4ED6\u53D8\u5316\u3001\u5728\u7EC8\u70B9\u8865\u4E0A\u201C\u6B63\u786E\u201D\u6807\u8BB0\uFF1B\u9ED1\u5148/\u767D\u5148\u90FD\u53EF\u4EE5\u3002",
+      importStatScanned: "SGF \u6587\u4EF6",
+      importStatAccepted: "\u53EF\u5BFC\u5165",
+      importStatWhite: "\u767D\u5148",
+      importStatThemes: "\u4E3B\u9898\u6807\u7B7E",
+      importPreviewLine: "\u6309\u7B54\u6848\u4E3B\u7EBF\u8F6C\u6362\uFF1A{converted} \xB7 \u5355\u7EBF\u6811\uFF1A{linear} \xB7 \u6807\u7B7E\u603B\u6570\uFF1A{tags}",
+      importUnknownVariations: "{files} \u4E2A\u6587\u4EF6\u4E2D\u7684 {lines} \u6761\u5176\u4ED6\u53D8\u5316 \u2192 \u5DF2\u5B58\u4E3A\u7ED3\u679C\u201C\u672A\u77E5\u201D\u7684\u5360\u4F4D\uFF08\u6682\u4E0D\u5224\u5B9A\uFF09",
+      importPromptPlaceholders: "{n} \u9053\u6CA1\u6709\u9898\u9762\u6587\u5B57\u7684\u9898\u76EE\u6682\u7528\u5360\u4F4D\u201CUnknown\u201D\uFF08\u6807\u7B7E goal-unknown\uFF09",
+      unknownVariationsNote: "\u53E6\u6709 {n} \u6761\u53D8\u5316\u7684\u7ED3\u679C\u6682\u8BB0\u4E3A\u201C\u672A\u77E5\u201D\u2014\u2014\u6682\u4E0D\u5224\u5B9A\u3002",
+      importSkippedSummary: "\u8DF3\u8FC7 {n} \u4E2A\uFF1A",
+      importSkippedMore: "\u2026\u8FD8\u6709 {n} \u4E2A",
+      importSkipParse: "SGF \u89E3\u6790\u5931\u8D25",
+      importSkipNoSuccess: "\u6CA1\u6709\u201C\u6B63\u786E\u201D\u6807\u8BB0",
+      importSkipNoSetup: "\u7F3A\u5C11\u9ED1\u767D\u6446\u5B50",
+      importSkipIllegal: "\u6709\u975E\u6CD5\u7740\u6CD5",
+      importSkipConvert: "\u65E0\u6CD5\u63D0\u53D6\u4E3B\u7EBF",
+      importSkipEncoding: "\u65E0\u6CD5\u89E3\u7801\u6587\u672C",
+      importSkipOther: "\u5176\u4ED6\u539F\u56E0",
+      importNoAccepted: "\u5F53\u524D\u8F6C\u6362\u65B9\u5F0F\u4E0B\u6CA1\u6709\u53EF\u5BFC\u5165\u7684\u6587\u4EF6\uFF0C\u8BD5\u8BD5\u53E6\u4E00\u79CD\u8F6C\u6362\u65B9\u5F0F\u3002",
+      importChooseFirst: "\u8BF7\u5148\u9009\u62E9\u5305\u542B SGF \u7684\u6587\u4EF6\u5939\u3002",
+      importNoSgf: "\u8BE5\u6587\u4EF6\u5939\u91CC\u6CA1\u6709\u627E\u5230 .sgf \u6587\u4EF6\u3002",
+      importIdInvalid: "\u9898\u96C6 ID \u9700\u4EE5\u5B57\u6BCD\u6216\u6570\u5B57\u5F00\u5934\uFF0C\u53EA\u80FD\u5305\u542B\u5B57\u6BCD\u3001\u6570\u5B57\u548C\u77ED\u6A2A\u7EBF\uFF08\u6700\u591A 64 \u4E2A\u5B57\u7B26\uFF09\u3002",
+      importIdBuiltin: "ID\u201C{id}\u201D\u5C5E\u4E8E\u5185\u7F6E\u9898\u96C6\uFF0C\u8BF7\u6362\u4E00\u4E2A\u3002",
+      importReplaceConfirm: "\u5DF2\u6709 ID \u4E3A\u201C{id}\u201D\u7684\u5BFC\u5165\u9898\u96C6\uFF08\u201C{title}\u201D\uFF09\u3002\u8981\u66FF\u6362\u5B83\u5417\uFF1F\u65E7\u7684\u3001\u5DF2\u4E0D\u5B58\u5728\u7684\u9898\u76EE ID \u53CA\u5176\u8FDB\u5EA6\u4F1A\u88AB\u79FB\u9664\u3002",
+      importRun: "\u5BFC\u5165 {n} \u9053\u9898",
+      importScanning: "\u5904\u7406\u4E2D\u2026",
+      importReadError: "\u8BFB\u53D6\u6587\u4EF6\u5931\u8D25\uFF1A{message}",
+      importError: "\u5BFC\u5165\u5931\u8D25\uFF1A{message}",
+      importStoreError: "\u65E0\u6CD5\u4FDD\u5B58\u5230\u672C\u6D4F\u89C8\u5668\u5B58\u50A8\uFF1A{message}",
+      importDoneToast: "\u5DF2\u5BFC\u5165 {n} \u9053\u9898\u5230\u201C{title}\u201D\u3002",
+      removeCollection: "\u79FB\u9664\u9898\u96C6",
+      removeImportedConfirm: "\u8981\u79FB\u9664\u5BFC\u5165\u7684\u9898\u96C6\u201C{title}\u201D\uFF08{n} \u9053\u9898\uFF09\u5417\uFF1F\u5B83\u4F1A\u4ECE\u672C\u6D4F\u89C8\u5668\u5220\u9664\uFF0C\u5E76\u6E05\u9664\u8FD9\u4E9B\u9898\u76EE\u7684\u4FDD\u5B58\u8FDB\u5EA6\u3002\u5185\u7F6E\u9898\u96C6\u4E0D\u53D7\u5F71\u54CD\u3002",
+      removeImportedFailed: "\u79FB\u9664\u9898\u96C6\u5931\u8D25\uFF1A{message}",
+      removeImportedDone: "\u5DF2\u79FB\u9664\u201C{title}\u201D\u3002"
     }
   };
   function resolveLang(setting, navLang) {
@@ -2579,13 +2869,759 @@
 
   // src/version.js
   var APP_NAME = "Tsumego Trainer";
-  var APP_VERSION = "0.2.0";
+  var APP_VERSION = "0.3.0";
+
+  // src/collection-core.js
+  var import_go_board2 = __toESM(require_main3(), 1);
+  var import_sgf2 = __toESM(require_main2(), 1);
+  var IMPORT_PROFILES = ["strict", "answer-line"];
+  var SET_ID_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/;
+  var SIDE_TAGS = {
+    B: ["side-black", "Black to play", "\u9ED1\u5148"],
+    W: ["side-white", "White to play", "\u767D\u5148"]
+  };
+  var TASK_TAGS = {
+    "\u767D\u6B7B": ["goal-kill-white", "Kill White", "\u6740\u767D"],
+    "\u6D3B": ["goal-live", "Make life", "\u505A\u6D3B"],
+    "\u52AB": ["goal-ko", "Ko", "\u52AB"],
+    "\u80DC": ["goal-win", "Win the fight", "\u53D6\u80DC"],
+    "\u9ED1\u6B7B": ["goal-kill-black", "Kill Black", "\u6740\u9ED1"],
+    "\u4E07\u5E74\u52AB": ["goal-eternal-ko", "Eternal ko", "\u4E07\u5E74\u52AB"],
+    "\u53CC\u6D3B": ["goal-seki", "Seki", "\u53CC\u6D3B"],
+    "\u51B2\u5165\u767D\u5730": ["goal-invade", "Invade White's territory", "\u51B2\u5165\u767D\u5730"],
+    "\u767D\u534A\u6B7B": ["goal-white-half-dead", "White half-dead", "\u767D\u534A\u6B7B"],
+    "\u767D\u4E0D\u6B7B": ["goal-white-not-dead", "White not dead", "\u767D\u4E0D\u6B7B"]
+  };
+  var LEVEL_TAGS = {
+    "\u521D\u7EA7": ["level-beginner", "Beginner", "\u521D\u7EA7"],
+    "\u4E2D\u7EA7": ["level-intermediate", "Intermediate", "\u4E2D\u7EA7"],
+    "\u9AD8\u7EA7": ["level-advanced", "Advanced", "\u9AD8\u7EA7"]
+  };
+  var UNKNOWN_PROMPT = "Unknown";
+  var UNKNOWN_GOAL_TAG = "goal-unknown";
+  var UNKNOWN_VARIATION_TAG = "variation-outcome-unknown";
+  var FACETS = {
+    theme: { zh: "\u624B\u7B4B\u7C7B\u578B\uFF08\u539F\u4E66\u7AE0\u8282\uFF09", en: "Theme (book chapter)" },
+    side: { zh: "\u5148\u624B\u65B9", en: "To play" },
+    goal: { zh: "\u9898\u76EE\u4EFB\u52A1", en: "Task" },
+    difficulty: { zh: "\u96BE\u5EA6", en: "Difficulty" },
+    annotation: { zh: "\u6807\u6CE8", en: "Annotation" }
+  };
+  function tagDef(id, facet, en, zh, extra = {}) {
+    return { id, facet, labels: { zh, en }, ...extra };
+  }
+  function decodeSgfBytes(input) {
+    const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
+    try {
+      const text2 = new TextDecoder("utf-8", { fatal: true }).decode(bytes).replace(/^\uFEFF/, "");
+      return { text: text2, encoding: "utf-8" };
+    } catch (e) {
+    }
+    const head = Array.from(bytes.subarray(0, Math.min(bytes.length, 2048))).map((b) => String.fromCharCode(b)).join("");
+    const declared = ((head.match(/CA\s*\[([^\]]+)\]/i) || [])[1] || "").trim().toLowerCase();
+    if (["big5", "big5-hkscs", "cp950"].includes(declared)) {
+      try {
+        const text2 = new TextDecoder("big5").decode(bytes).replace(/^\uFEFF/, "");
+        return { text: text2, encoding: "big5" };
+      } catch (e) {
+      }
+    }
+    const text = new TextDecoder("gb18030").decode(bytes).replace(/^\uFEFF/, "");
+    return { text, encoding: "gb18030" };
+  }
+  function replayIssues(puzzle) {
+    const issues = [];
+    const start = import_go_board2.default.fromDimensions(puzzle.size);
+    for (const s of puzzle.setup) start.set([s.x, s.y], s.color === "B" ? 1 : -1);
+    const seen = /* @__PURE__ */ new Set();
+    (function walk(node, board, depth) {
+      for (const child of node.children || []) {
+        if (seen.has(child)) continue;
+        seen.add(child);
+        const m = nodeMove(child);
+        let nb = board;
+        if (m) {
+          try {
+            nb = board.makeMove(m.color === "B" ? 1 : -1, [m.x, m.y], {
+              preventOverwrite: true,
+              preventSuicide: true,
+              preventKo: false
+            });
+          } catch (e) {
+            issues.push(`move ${depth + 1}: ${m.color}[${m.x},${m.y}] ${e.message}`);
+            continue;
+          }
+        }
+        walk(child, nb, depth + 1);
+      }
+    })(puzzle.root, start, 0);
+    return issues;
+  }
+  function classifySgfForApp(sgfText) {
+    let puzzle;
+    try {
+      puzzle = buildPuzzle({ id: "", sgfText });
+    } catch (e) {
+      return { ok: false, codes: ["parse"], errors: [e.message] };
+    }
+    const errors = [];
+    const codes = [];
+    if (!puzzle.hasSuccessMarkers) {
+      errors.push("no success marker (Correct / Also correct / \u606D\u559C\u7B54\u5BF9 \u2026)");
+      codes.push("noSuccess");
+    }
+    if (!puzzle.mainLine.some((n) => puzzle.meta.get(n)?.cls === "success")) {
+      errors.push("main line has no success marker");
+      codes.push("noSuccess");
+    }
+    if (!puzzle.setup.some((s) => s.color === "B") || !puzzle.setup.some((s) => s.color === "W")) {
+      errors.push("needs both black and white setup stones");
+      codes.push("noSetup");
+    }
+    const illegal = replayIssues(puzzle);
+    if (illegal.length) {
+      errors.push(...illegal.slice(0, 3));
+      codes.push("illegal");
+    }
+    if (errors.length) return { ok: false, codes: [...new Set(codes)], errors, puzzle };
+    return {
+      ok: true,
+      puzzle,
+      stats: {
+        boardSize: puzzle.size,
+        toPlay: puzzle.toPlay,
+        prompt: puzzle.prompt,
+        solutionKind: puzzle.solutionKind,
+        mainLineLength: puzzle.mainLine.filter((n) => nodeMove(n)).length,
+        moveNodes: puzzle.moveNodes,
+        branchNodes: puzzle.branchNodes,
+        alternativeCorrectNodes: puzzle.alternativeNodes,
+        hasSuccessMarkers: puzzle.hasSuccessMarkers
+      }
+    };
+  }
+  function convertToAnswerLineSgf(sgfText) {
+    const trees = import_sgf2.default.parse(sgfText);
+    if (trees.length !== 1) throw new Error(`expected exactly one game tree, got ${trees.length}`);
+    const root = trees[0];
+    let node = root;
+    let moves = 0;
+    let guard = 0;
+    while (node.children && node.children.length) {
+      const first = node.children[0];
+      node.children = [first];
+      node = first;
+      if (nodeMove(node)) moves += 1;
+      guard += 1;
+      if (guard > 5e4) throw new Error("SGF main line is unreasonably long");
+    }
+    if (!moves) throw new Error("no moves on the main line");
+    node.data = node.data || {};
+    const oldText = nodeComment(node).trim();
+    const oldCls = classifyComment(oldText);
+    if (oldCls === "success") node.data.C = [oldText];
+    else if (oldCls === "neutral" && oldText) node.data.C = [`Correct
+${oldText}`];
+    else node.data.C = ["Correct"];
+    return "(" + import_sgf2.default.stringify(root) + ")";
+  }
+  function parseTaskInfo(prompt, gn) {
+    const norm2 = (v) => String(v == null ? "" : v).replace(/\s+/g, " ").trim();
+    for (const raw of [prompt, gn]) {
+      const text = norm2(raw);
+      const m = text.match(/^(黑先|白先)\s*(.+?)(?:\s*（(初级|中级|高级)）)?$/);
+      if (m && m[2] && m[2].trim()) return { side: m[1] === "\u9ED1\u5148" ? "B" : "W", task: m[2].trim(), level: m[3] || null, text };
+    }
+    return null;
+  }
+  function suggestSetId(title, fallback = "imported") {
+    const s = String(title || "").toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
+    return SET_ID_RE.test(s) ? s : fallback;
+  }
+  function compareRel(a, b) {
+    const key = (s) => String(s).replace(/\d+/g, (m) => m.padStart(12, "0"));
+    const ka = key(a);
+    const kb = key(b);
+    return ka < kb ? -1 : ka > kb ? 1 : String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0;
+  }
+  function folderLabel(dir) {
+    const leaf = String(dir).split("/").filter(Boolean).pop() || "";
+    return leaf.replace(/^\d+[\s、.．_\-]*/, "").trim() || leaf;
+  }
+  function collectUnresolvedVariations(puzzle) {
+    const out = [];
+    const coord = (n) => String.fromCharCode(97 + n);
+    (function walk(node, moves, onMain) {
+      const children = node.children || [];
+      if (!children.length) {
+        if (!onMain && moves.length) {
+          const entry = { outcome: "unknown", moves: moves.slice() };
+          const comment = nodeComment(node).trim();
+          if (comment) entry.comment = comment;
+          out.push(entry);
+        }
+        return;
+      }
+      children.forEach((child, i) => {
+        const m = nodeMove(child);
+        const followMain = onMain && i === 0;
+        if (m) moves.push(`${m.color}[${coord(m.x)}${coord(m.y)}]`);
+        walk(child, moves, followMain);
+        if (m) moves.pop();
+      });
+    })(puzzle.root, [], true);
+    return out;
+  }
+  function buildImportedCollection({ setId, setTitle, profile = "strict", files = [], now: now2 = Date.now() } = {}) {
+    if (!SET_ID_RE.test(String(setId || ""))) throw new Error("invalid set id (letters, digits and dashes only)");
+    if (!IMPORT_PROFILES.includes(profile)) throw new Error("unknown import profile");
+    const title = String(setTitle || "").trim() || setId;
+    const list = (Array.isArray(files) ? files : []).filter((f) => f && /\.sgf$/i.test(String(f.rel || f.name || ""))).slice().sort((a, b) => compareRel(a.rel || a.name, b.rel || b.name));
+    const skipped = [];
+    const accepted = [];
+    const skip = (file, code, message) => skipped.push({ file, code, message: String(message || "").slice(0, 300) });
+    const stats2 = {
+      files: list.length,
+      accepted: 0,
+      whiteToPlay: 0,
+      linear: 0,
+      convertedAnswerLines: 0,
+      encodings: { "utf-8": 0, gb18030: 0, big5: 0 },
+      skipped: { parse: 0, noSuccess: 0, noSetup: 0, illegal: 0, convert: 0, encoding: 0, other: 0 },
+      themeTags: 0,
+      unknownVariations: 0,
+      unknownVariationFiles: 0,
+      promptPlaceholders: 0
+    };
+    for (const f of list) {
+      const rel = String(f.rel || f.name || "").replace(/\\/g, "/");
+      let decoded;
+      try {
+        decoded = decodeSgfBytes(f.bytes);
+      } catch (e) {
+        skip(rel, "encoding", e.message);
+        continue;
+      }
+      let text = decoded.text;
+      let unresolved = [];
+      if (profile === "answer-line") {
+        try {
+          const originalPuzzle = buildPuzzle({ id: "", sgfText: decoded.text });
+          unresolved = collectUnresolvedVariations(originalPuzzle);
+          text = convertToAnswerLineSgf(text);
+        } catch (e) {
+          skip(rel, "convert", e.message);
+          continue;
+        }
+      }
+      const res = classifySgfForApp(text);
+      if (!res.ok) {
+        skip(rel, res.codes[0] || "other", res.errors.join("; "));
+        continue;
+      }
+      const puzzle = res.puzzle;
+      const rootData = puzzle.root && puzzle.root.data || {};
+      const gn = Array.isArray(rootData.GN) ? rootData.GN.join(" ") : "";
+      const ev = Array.isArray(rootData.EV) ? rootData.EV.join(" ") : "";
+      const taskInfo = parseTaskInfo(puzzle.prompt, gn);
+      let prompt = taskInfo ? taskInfo.text : puzzle.prompt || "";
+      let promptPlaceholder = false;
+      if (!taskInfo) {
+        const clean = (v) => String(v == null ? "" : v).replace(/\s+/g, " ").trim();
+        const cText = clean(puzzle.prompt);
+        const gnText = clean(gn);
+        const evText = clean(ev);
+        if (cText) {
+          prompt = /^(黑先|白先)$/.test(cText) && evText ? `${cText} \xB7 ${evText}` : cText;
+        } else if (/^(黑先|白先)(?:\s|$)/.test(gnText)) {
+          prompt = evText ? `${gnText} \xB7 ${evText}` : gnText;
+        } else if (evText) {
+          prompt = evText;
+        } else {
+          prompt = UNKNOWN_PROMPT;
+          promptPlaceholder = true;
+        }
+      }
+      const dir = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "";
+      accepted.push({ rel, text, stats: res.stats, puzzle, toPlay: res.stats.toPlay, taskInfo, prompt, promptPlaceholder, unresolved, dir, encoding: decoded.encoding });
+      if (decoded.encoding !== "utf-8") stats2.encodings[decoded.encoding] = (stats2.encodings[decoded.encoding] || 0) + 1;
+    }
+    const dirs = [...new Set(accepted.map((a) => a.dir).filter(Boolean))].sort(compareRel);
+    const themeTags = dirs.map((dir, i) => tagDef(
+      `${setId}-theme-${String(i + 1).padStart(2, "0")}`,
+      "theme",
+      folderLabel(dir),
+      folderLabel(dir),
+      { sourceFolder: dir }
+    ));
+    const themeByDir = new Map(dirs.map((dir, i) => [dir, themeTags[i].id]));
+    const usedSide = /* @__PURE__ */ new Set();
+    const usedGoal = /* @__PURE__ */ new Set();
+    const usedLevel = /* @__PURE__ */ new Set();
+    let usedUnknownVariation = false;
+    const width = Math.max(3, String(list.length).length);
+    const problems = [];
+    const sgfById = {};
+    for (const a of accepted) {
+      const index = problems.length + 1;
+      const id = `${setId}-${String(index).padStart(width, "0")}`;
+      const tags2 = [];
+      const primaryTag = a.dir ? themeByDir.get(a.dir) : null;
+      if (primaryTag) tags2.push(primaryTag);
+      const side = SIDE_TAGS[a.toPlay];
+      if (side) {
+        tags2.push(side[0]);
+        usedSide.add(side[0]);
+      }
+      let goalId = null;
+      if (a.taskInfo) {
+        const goal = TASK_TAGS[a.taskInfo.task];
+        if (goal) goalId = goal[0];
+      } else if (a.promptPlaceholder) goalId = UNKNOWN_GOAL_TAG;
+      if (goalId) {
+        tags2.push(goalId);
+        usedGoal.add(goalId);
+      }
+      if (a.taskInfo) {
+        const level = a.taskInfo.level ? LEVEL_TAGS[a.taskInfo.level] : null;
+        if (level) {
+          tags2.push(level[0]);
+          usedLevel.add(level[0]);
+        }
+      }
+      if (a.unresolved && a.unresolved.length) {
+        tags2.push(UNKNOWN_VARIATION_TAG);
+        usedUnknownVariation = true;
+      }
+      const p = {
+        id,
+        index,
+        file: `${setId}/${String(index).padStart(width, "0")}.sgf`,
+        set: setId,
+        setTitle: title,
+        label: `#${index}`,
+        source: { file: a.rel, number: (String(a.rel).split("/").pop().match(/(\d+)/) || [])[1] || null, title, folder: a.dir || null },
+        boardSize: a.stats.boardSize,
+        toPlay: a.toPlay,
+        prompt: a.prompt,
+        solutionKind: a.stats.solutionKind,
+        mainLineLength: a.stats.mainLineLength,
+        moveNodes: a.stats.moveNodes,
+        branchNodes: a.stats.branchNodes,
+        alternativeCorrectNodes: a.stats.alternativeCorrectNodes,
+        hasSuccessMarkers: a.stats.hasSuccessMarkers,
+        tags: tags2
+      };
+      if (primaryTag) p.primaryTag = primaryTag;
+      if (a.promptPlaceholder) p.promptPlaceholder = true;
+      if (a.unresolved && a.unresolved.length) p.unresolvedVariations = a.unresolved;
+      problems.push(p);
+      sgfById[id] = a.text;
+    }
+    const tagIdDef = {
+      ...Object.fromEntries(Object.values(SIDE_TAGS).map((v) => [v[0], v])),
+      ...Object.fromEntries(Object.values(TASK_TAGS).map((v) => [v[0], v])),
+      ...Object.fromEntries(Object.values(LEVEL_TAGS).map((v) => [v[0], v])),
+      [UNKNOWN_GOAL_TAG]: [UNKNOWN_GOAL_TAG, "Unknown", "\u672A\u77E5"]
+    };
+    const tagDefFor = (id, facet) => {
+      const row = tagIdDef[id];
+      return tagDef(id, facet, row[1], row[2]);
+    };
+    const tags = [
+      ...themeTags,
+      ...[...usedSide].map((id) => tagDefFor(id, "side")),
+      ...[...usedGoal].map((id) => tagDefFor(id, "goal")),
+      ...[...usedLevel].map((id) => tagDefFor(id, "difficulty")),
+      ...usedUnknownVariation ? [tagDef(UNKNOWN_VARIATION_TAG, "annotation", "Variation outcome: Unknown", "\u53D8\u5316\u7ED3\u679C\uFF1A\u672A\u77E5")] : []
+    ];
+    const taxonomy = { version: 1, facets: { ...FACETS }, tags };
+    stats2.accepted = problems.length;
+    stats2.whiteToPlay = accepted.filter((a) => a.toPlay === "W").length;
+    stats2.linear = accepted.filter((a) => a.stats.solutionKind === "line").length;
+    stats2.convertedAnswerLines = profile === "answer-line" ? accepted.length : 0;
+    stats2.themeTags = themeTags.length;
+    stats2.unknownVariations = accepted.reduce((n, a) => n + (a.unresolved && a.unresolved.length || 0), 0);
+    stats2.unknownVariationFiles = accepted.filter((a) => a.unresolved && a.unresolved.length).length;
+    stats2.promptPlaceholders = accepted.filter((a) => a.promptPlaceholder).length;
+    for (const s of skipped) stats2.skipped[s.code] = (stats2.skipped[s.code] || 0) + 1;
+    const collection = {
+      format: "tsumego.user-collection",
+      version: 1,
+      setId,
+      setTitle: title,
+      profile,
+      importedAt: new Date(now2).toISOString(),
+      problems,
+      sgf: sgfById,
+      taxonomy
+    };
+    return { collection, stats: stats2, skipped };
+  }
+
+  // src/user-collections.js
+  var DB_NAME = "tsumego.collections";
+  var DB_VERSION = 1;
+  var STORE = "collections";
+  function openDb() {
+    return new Promise((resolve, reject) => {
+      if (typeof indexedDB === "undefined") {
+        reject(new Error("IndexedDB is not available"));
+        return;
+      }
+      let req;
+      try {
+        req = indexedDB.open(DB_NAME, DB_VERSION);
+      } catch (e) {
+        reject(e);
+        return;
+      }
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE, { keyPath: "setId" });
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error || new Error("IndexedDB open failed"));
+      req.onblocked = () => reject(new Error("IndexedDB open blocked"));
+    });
+  }
+  function requestResult(req) {
+    return new Promise((resolve, reject) => {
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error || new Error("IndexedDB request failed"));
+    });
+  }
+  function transactionDone(tx) {
+    return new Promise((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error || new Error("IndexedDB transaction failed"));
+      tx.onabort = () => reject(tx.error || new Error("IndexedDB transaction aborted"));
+    });
+  }
+  async function loadImportedCollections() {
+    let db;
+    try {
+      db = await openDb();
+    } catch (e) {
+      return [];
+    }
+    try {
+      const tx = db.transaction(STORE, "readonly");
+      const all = await requestResult(tx.objectStore(STORE).getAll());
+      return (Array.isArray(all) ? all : []).slice().sort((a, b) => {
+        const ta = Date.parse(a.importedAt) || 0;
+        const tb = Date.parse(b.importedAt) || 0;
+        return ta - tb || String(a.setId).localeCompare(String(b.setId));
+      });
+    } catch (e) {
+      return [];
+    } finally {
+      db.close();
+    }
+  }
+  async function saveImportedCollection(collection) {
+    const db = await openDb();
+    try {
+      const tx = db.transaction(STORE, "readwrite");
+      tx.objectStore(STORE).put(collection);
+      await transactionDone(tx);
+    } finally {
+      db.close();
+    }
+  }
+  async function deleteImportedCollection(setId) {
+    const db = await openDb();
+    try {
+      const tx = db.transaction(STORE, "readwrite");
+      tx.objectStore(STORE).delete(setId);
+      await transactionDone(tx);
+    } finally {
+      db.close();
+    }
+  }
+
+  // src/editor-model.js
+  var import_go_board3 = __toESM(require_main3(), 1);
+  var import_sgf3 = __toESM(require_main2(), 1);
+  var EDITOR_SIZE = 19;
+  var EDITOR_SET_ID_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/;
+  function newEditorState() {
+    return {
+      root: { id: 1, move: null, children: [], comment: "" },
+      setup: { B: [], W: [] },
+      nextId: 2,
+      currentId: 1
+    };
+  }
+  function editorSnapshot(state) {
+    return JSON.stringify({ root: state.root, setup: state.setup, nextId: state.nextId, currentId: state.currentId });
+  }
+  function restoreEditorSnapshot(state, snap) {
+    const data = JSON.parse(snap);
+    state.root = data.root;
+    state.setup = data.setup;
+    state.nextId = data.nextId;
+    state.currentId = data.currentId;
+    return state;
+  }
+  function findPath(root, id) {
+    if (!root) return null;
+    if (root.id === id) return [root];
+    for (const child of root.children || []) {
+      const p = findPath(child, id);
+      if (p) return [root, ...p];
+    }
+    return null;
+  }
+  function editorNode(state, id = state.currentId) {
+    const p = findPath(state.root, id);
+    return p ? p[p.length - 1] : null;
+  }
+  function editorPath(state) {
+    return findPath(state.root, state.currentId) || [state.root];
+  }
+  function replayEditor(state) {
+    const path = editorPath(state);
+    let board = import_go_board3.default.fromDimensions(EDITOR_SIZE);
+    for (const s of state.setup.B || []) board.set([s.x, s.y], 1);
+    for (const s of state.setup.W || []) board.set([s.x, s.y], -1);
+    const issues = [];
+    let turn = "B";
+    let lastMove = null;
+    for (let i = 1; i < path.length; i += 1) {
+      const m = path[i].move;
+      if (!m) continue;
+      try {
+        const next = board.makeMove(m.color === "B" ? 1 : -1, [m.x, m.y], {
+          preventOverwrite: true,
+          preventSuicide: true,
+          preventKo: false
+        });
+        board = next;
+        lastMove = { ...m };
+        turn = m.color === "B" ? "W" : "B";
+      } catch (e) {
+        issues.push(`move ${i}: ${e.message}`);
+        break;
+      }
+    }
+    return { board, turn, lastMove, path, issues };
+  }
+  var samePoint = (s, x, y) => s.x === x && s.y === y;
+  var removeAt = (list, x, y) => {
+    const i = list.findIndex((s) => samePoint(s, x, y));
+    if (i >= 0) list.splice(i, 1);
+    return i >= 0;
+  };
+  function editorSetupClick(state, x, y, tool) {
+    if (x < 0 || y < 0 || x >= EDITOR_SIZE || y >= EDITOR_SIZE) return { ok: false, code: "outOfBoard" };
+    if (tool === "erase") {
+      const a = removeAt(state.setup.B, x, y);
+      const b = removeAt(state.setup.W, x, y);
+      state.currentId = state.root.id;
+      return { ok: true, changed: a || b };
+    }
+    const color = tool === "W" ? "W" : "B";
+    const own = color === "B" ? state.setup.B : state.setup.W;
+    const other = color === "B" ? state.setup.W : state.setup.B;
+    state.currentId = state.root.id;
+    if (removeAt(own, x, y)) return { ok: true, changed: true, removed: true };
+    removeAt(other, x, y);
+    own.push({ x, y });
+    return { ok: true, changed: true };
+  }
+  function editorPlayClick(state, x, y) {
+    if (x < 0 || y < 0 || x >= EDITOR_SIZE || y >= EDITOR_SIZE) return { ok: false, code: "outOfBoard" };
+    const cur = replayEditor(state);
+    if (cur.issues.length) return { ok: false, code: "invalidPosition", detail: cur.issues[0] };
+    const node = cur.path[cur.path.length - 1];
+    if (classifyComment(node.comment) === "success") return { ok: false, code: "afterSuccess" };
+    const existing = (node.children || []).find((c) => c.move && c.move.x === x && c.move.y === y && c.move.color === cur.turn);
+    if (existing) {
+      state.currentId = existing.id;
+      return { ok: true, navigated: true, id: existing.id };
+    }
+    if (cur.board.get([x, y]) !== 0) return { ok: false, code: "occupied" };
+    try {
+      cur.board.makeMove(cur.turn === "B" ? 1 : -1, [x, y], { preventOverwrite: true, preventSuicide: true, preventKo: false });
+    } catch (e) {
+      return { ok: false, code: "illegal", detail: e.message };
+    }
+    const child = { id: state.nextId, move: { color: cur.turn, x, y }, children: [], comment: "" };
+    state.nextId += 1;
+    node.children.push(child);
+    state.currentId = child.id;
+    return { ok: true, created: true, id: child.id };
+  }
+  function editorGo(state, id) {
+    if (!findPath(state.root, id)) return false;
+    state.currentId = id;
+    return true;
+  }
+  function editorBack(state) {
+    const path = editorPath(state);
+    if (path.length < 2) return false;
+    state.currentId = path[path.length - 2].id;
+    return true;
+  }
+  function editorFirst(state) {
+    state.currentId = state.root.id;
+  }
+  function editorNext(state) {
+    const node = editorNode(state);
+    const child = node && node.children && node.children[0];
+    if (!child) return false;
+    state.currentId = child.id;
+    return true;
+  }
+  function editorDeleteNode(state, targetId) {
+    if (targetId === state.root.id) return false;
+    const path = findPath(state.root, targetId);
+    if (!path || path.length < 2) return false;
+    const node = path[path.length - 1];
+    const parent = path[path.length - 2];
+    const idx = parent.children.indexOf(node);
+    if (idx < 0) return false;
+    parent.children.splice(idx, 1);
+    const curPath = findPath(state.root, state.currentId);
+    if (!curPath || curPath.includes(node)) state.currentId = parent.id;
+    return true;
+  }
+  function editorMakeMain(state, targetId) {
+    const path = findPath(state.root, targetId);
+    if (!path || path.length < 2) return false;
+    const node = path[path.length - 1];
+    const parent = path[path.length - 2];
+    if (parent.children[0] === node) return false;
+    parent.children.splice(parent.children.indexOf(node), 1);
+    parent.children.unshift(node);
+    return true;
+  }
+  function editorSetComment(state, id, text) {
+    const node = editorNode(state, id);
+    if (!node) return false;
+    node.comment = String(text ?? "");
+    return true;
+  }
+  var SUCCESS_PREFIX = /^(?:(?:this is\s+)?also\s+correct|correct)\b[\s.,:;!-]*/i;
+  function withVerdict(comment, kind) {
+    const rest = String(comment ?? "").replace(SUCCESS_PREFIX, "").trimStart();
+    if (kind === "correct") return rest ? `Correct. ${rest}` : "Correct";
+    if (kind === "also") return rest ? `Also correct. ${rest}` : "Also correct.";
+    return rest;
+  }
+  function editorMark(state, id, kind) {
+    if (id === state.root.id) return false;
+    if (!["correct", "also", "none"].includes(kind)) return false;
+    const node = editorNode(state, id);
+    if (!node) return false;
+    node.comment = withVerdict(node.comment, kind);
+    return true;
+  }
+  function sgfPoint(x, y) {
+    return pointToSgf(x, y);
+  }
+  function serializeEditor(state) {
+    const rootData = {
+      GM: ["1"],
+      FF: ["4"],
+      CA: ["UTF-8"],
+      SZ: [String(EDITOR_SIZE)],
+      AP: [`${APP_NAME}:${APP_VERSION}`],
+      PL: ["B"]
+    };
+    const ab = (state.setup.B || []).slice().sort((a, b) => a.y - b.y || a.x - b.x).map((s) => sgfPoint(s.x, s.y));
+    const aw = (state.setup.W || []).slice().sort((a, b) => a.y - b.y || a.x - b.x).map((s) => sgfPoint(s.x, s.y));
+    if (ab.length) rootData.AB = ab;
+    if (aw.length) rootData.AW = aw;
+    if (state.root.comment) rootData.C = [state.root.comment];
+    const convert = (n) => {
+      const data = {};
+      if (n.move) data[n.move.color] = [sgfPoint(n.move.x, n.move.y)];
+      if (n.comment) data.C = [n.comment];
+      return { data, children: (n.children || []).map(convert) };
+    };
+    return import_sgf3.default.stringify({ data: rootData, children: (state.root.children || []).map(convert) });
+  }
+  function replayIssues2(puzzle) {
+    const issues = [];
+    const start = import_go_board3.default.fromDimensions(puzzle.size);
+    for (const s of puzzle.setup) start.set([s.x, s.y], s.color === "B" ? 1 : -1);
+    const seen = /* @__PURE__ */ new Set();
+    (function walk(node, board, depth) {
+      for (const child of node.children || []) {
+        if (seen.has(child)) continue;
+        seen.add(child);
+        const m = nodeMove(child);
+        let nb = board;
+        if (m) {
+          try {
+            nb = board.makeMove(m.color === "B" ? 1 : -1, [m.x, m.y], {
+              preventOverwrite: true,
+              preventSuicide: true,
+              preventKo: false
+            });
+          } catch (e) {
+            issues.push(`move ${depth + 1}: ${e.message}`);
+            continue;
+          }
+        }
+        walk(child, nb, depth + 1);
+      }
+    })(puzzle.root, start, 0);
+    return issues;
+  }
+  function validateEditorState(state) {
+    const sgfText = serializeEditor(state);
+    let puzzle;
+    try {
+      puzzle = buildPuzzle({ id: "draft", sgfText });
+    } catch (e) {
+      return { ok: false, errors: [{ code: "parse", detail: e.message }], warnings: [], sgfText };
+    }
+    const errors = [];
+    const warnings = [];
+    const rootInfo = puzzle.meta.get(puzzle.root);
+    if (rootInfo && rootInfo.cls === "success") errors.push({ code: "rootSuccess" });
+    if (!puzzle.setup.some((s) => s.color === "B")) errors.push({ code: "setupBlack" });
+    if (!puzzle.setup.some((s) => s.color === "W")) errors.push({ code: "setupWhite" });
+    if (puzzle.moveNodes === 0) errors.push({ code: "noMoves" });
+    if (puzzle.toPlay !== "B") errors.push({ code: "notBlack" });
+    const lastMain = puzzle.mainLine[puzzle.mainLine.length - 1];
+    if (!puzzle.hasSuccessMarkers) errors.push({ code: "noSuccess" });
+    else if (!lastMain || puzzle.meta.get(lastMain)?.cls !== "success") errors.push({ code: "mainNotSuccess" });
+    const mainPath = [puzzle.root, ...puzzle.mainLine];
+    if (!mainPath.some((n) => (n.children || []).length > 1)) errors.push({ code: "noBranch" });
+    let successWithChildren = false;
+    let hasWrongBranch = false;
+    const seen = /* @__PURE__ */ new Set();
+    (function walk(n) {
+      if (seen.has(n)) return;
+      seen.add(n);
+      const ch = n.children || [];
+      if (puzzle.meta.get(n)?.cls === "success" && ch.length) successWithChildren = true;
+      for (const c of ch) {
+        if (puzzle.meta.get(c) && !puzzle.meta.get(c).hasPositive) hasWrongBranch = true;
+        walk(c);
+      }
+    })(puzzle.root);
+    if (successWithChildren) errors.push({ code: "successChildren" });
+    const illegal = replayIssues2(puzzle);
+    if (illegal.length) errors.push({ code: "illegal", detail: illegal[0] });
+    if (!hasWrongBranch && errors.length === 0) warnings.push({ code: "noWrongBranch" });
+    return { ok: errors.length === 0, errors, warnings, sgfText, puzzle };
+  }
+  function editorDownloadName(setId) {
+    const safe = String(setId || "tsumego").replace(/[^A-Za-z0-9-]+/g, "-").replace(/^-+|-+$/g, "") || "tsumego";
+    return `${safe}-${Date.now()}.sgf`;
+  }
 
   // src/main.js
   var MAX_ATTEMPT_MS = 30 * 60 * 1e3;
   var DATA = window.TSUMEGO_DATA;
   var PROBLEMS = DATA ? DATA.problems.slice() : [];
   var SGF = DATA ? DATA.sgf : {};
+  var IMPORTED = [];
   var PROBLEM_BY_ID = new Map(PROBLEMS.map((p) => [p.id, p]));
   var appEl = document.getElementById("app");
   var app = {
@@ -2596,11 +3632,15 @@
     skipped: /* @__PURE__ */ new Set(),
     modal: null,
     // 'deck' | 'settings' | null
+    deckSet: null,
+    // null = collection list page; set id = that collection's puzzle page
     finished: true,
     feedback: null,
     // { kind, comment?, reason? }
     hint: null,
     // {x,y}
+    hintVisible: false,
+    // H toggles the circle without counting another hint
     wrongGuess: null,
     // {x,y,color}
     toast: null,
@@ -2616,8 +3656,14 @@
     renamingId: null,
     userError: null,
     // i18n key, shown in the users modal
-    userErrorScope: "new"
+    userErrorScope: "new",
     // 'new' | 'rename'
+    editor: null,
+    // author-mode state + UI fields, see openEditor()
+    editorGeom: null,
+    editorBoard: null,
+    importState: null
+    // in-app SGF collection import dialog state, see openImportDialog()
   };
   function esc(v) {
     return String(v ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]);
@@ -2627,6 +3673,36 @@
   var now = () => Date.now();
   var activeUser = () => app.store.users.find((u) => u.id === app.store.activeUserId) || app.store.users[0];
   var prog = () => app.store.progress[app.store.activeUserId];
+  function problemSetGroups() {
+    const map = /* @__PURE__ */ new Map();
+    for (const p of PROBLEMS) {
+      if (!map.has(p.set)) map.set(p.set, { id: p.set, title: p.setTitle || p.set, count: 0 });
+      map.get(p.set).count += 1;
+    }
+    return [...map.values()];
+  }
+  function activeCollection() {
+    const id = prog() && prog().prefs ? prog().prefs.collection : "all";
+    if (!id || id === "all") return null;
+    return PROBLEMS.some((p) => p.set === id) ? id : null;
+  }
+  function scopedProblems() {
+    const id = activeCollection();
+    return id ? PROBLEMS.filter((p) => p.set === id) : PROBLEMS;
+  }
+  function activeCollectionTitle() {
+    const id = activeCollection();
+    if (!id) return t("allCollections");
+    const g = problemSetGroups().find((x) => x.id === id);
+    return g ? g.title : id;
+  }
+  function collectionOptionsHtml(selected = activeCollection() || "all") {
+    const value = selected === "all" || problemSetGroups().some((g) => g.id === selected) ? selected : "all";
+    return [
+      `<option value="all"${value === "all" ? " selected" : ""}>${esc(t("allCollections"))}</option>`,
+      ...problemSetGroups().map((g) => `<option value="${esc(g.id)}"${value === g.id ? " selected" : ""}>${esc(g.title)} (${g.count})</option>`)
+    ].join("");
+  }
   var ratingKey = (r) => r[0].toUpperCase() + r.slice(1);
   function initialOf(name) {
     const chars = Array.from(String(name || "").trim());
@@ -2667,10 +3743,234 @@
     }
     return app.puzzleCache.get(id);
   }
+  function rebuildDataset() {
+    const problems = [];
+    const sgf4 = {};
+    if (DATA && Array.isArray(DATA.problems)) {
+      for (const p of DATA.problems) {
+        problems.push(p);
+        sgf4[p.id] = DATA.sgf ? DATA.sgf[p.id] : void 0;
+      }
+    }
+    for (const c of IMPORTED) {
+      for (const p of c.problems || []) {
+        if (!p || !p.id || sgf4[p.id] !== void 0) continue;
+        problems.push(p);
+        sgf4[p.id] = (c.sgf || {})[p.id];
+      }
+    }
+    PROBLEMS = problems;
+    SGF = sgf4;
+    PROBLEM_BY_ID.clear();
+    for (const p of PROBLEMS) PROBLEM_BY_ID.set(p.id, p);
+    if (app.puzzleCache) app.puzzleCache.clear();
+  }
+  function uniqueSuggestedSetId(base) {
+    let root = SET_ID_RE.test(base) ? base : "imported";
+    let id = root;
+    let n = 2;
+    while (PROBLEMS.some((p) => p.set === id)) id = `${root}-${n++}`;
+    return id;
+  }
+  function readImportFiles(fileList) {
+    return Promise.all(Array.from(fileList || []).filter((f) => f && /\.sgf$/i.test(f.name)).map(async (f) => {
+      const rel = String(f.webkitRelativePath || f.name).replace(/\\/g, "/");
+      let buf;
+      if (typeof f.arrayBuffer === "function") buf = await f.arrayBuffer();
+      else buf = await new Promise((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(r.result);
+        r.onerror = () => reject(r.error || new Error("read failed"));
+        r.readAsArrayBuffer(f);
+      });
+      return { rel, name: f.name, bytes: new Uint8Array(buf) };
+    }));
+  }
+  function recomputeImportPreview() {
+    const st = app.importState;
+    if (!st) return;
+    if (!st.files.length) {
+      st.preview = null;
+      return;
+    }
+    const previewId = SET_ID_RE.test(String(st.setId || "")) ? st.setId : "import";
+    try {
+      st.preview = buildImportedCollection({
+        setId: previewId,
+        setTitle: String(st.title || "").trim() || previewId,
+        profile: st.profile || "strict",
+        files: st.files
+      });
+      st.error = null;
+    } catch (e) {
+      st.preview = null;
+      st.error = t("importError", { message: e.message });
+    }
+  }
+  function openImportDialog() {
+    app.importState = {
+      files: [],
+      rootName: "",
+      title: "",
+      setId: "",
+      profile: "strict",
+      busy: false,
+      error: null,
+      preview: null
+    };
+    app.modal = "import";
+    render();
+  }
+  async function handleImportFolder(fileList) {
+    const st = app.importState;
+    if (!st) return;
+    st.busy = true;
+    st.error = null;
+    render();
+    let files = [];
+    try {
+      files = await readImportFiles(fileList);
+    } catch (e) {
+      st.busy = false;
+      st.files = [];
+      st.preview = null;
+      st.error = t("importReadError", { message: e.message });
+      render();
+      return;
+    }
+    if (!files.length) {
+      st.busy = false;
+      st.files = [];
+      st.preview = null;
+      st.error = t("importNoSgf");
+      render();
+      return;
+    }
+    files.sort((a, b) => a.rel.localeCompare(b.rel, void 0, { numeric: true }));
+    const root = files[0].rel.includes("/") ? files[0].rel.split("/")[0] : "";
+    const title = root || t("importDefaultTitle");
+    st.files = files;
+    st.rootName = root;
+    st.title = title;
+    st.setId = uniqueSuggestedSetId(suggestSetId(root || title));
+    st.busy = false;
+    recomputeImportPreview();
+    render();
+  }
+  async function commitImport() {
+    const st = app.importState;
+    if (!st || st.busy) return;
+    if (!st.files.length) {
+      st.error = t("importChooseFirst");
+      render();
+      return;
+    }
+    const title = String(st.title || "").trim() || st.rootName || t("importDefaultTitle");
+    const setId = String(st.setId || "").trim();
+    if (!SET_ID_RE.test(setId)) {
+      st.error = t("importIdInvalid");
+      render();
+      return;
+    }
+    const builtin = new Set((DATA && Array.isArray(DATA.problems) ? DATA.problems : []).map((p) => p.set));
+    if (builtin.has(setId)) {
+      st.error = t("importIdBuiltin", { id: setId });
+      render();
+      return;
+    }
+    const existing = IMPORTED.find((c) => c.setId === setId);
+    if (existing && !window.confirm(t("importReplaceConfirm", { id: setId, title: existing.title || setId }))) return;
+    st.busy = true;
+    st.error = null;
+    render();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    let res;
+    try {
+      res = buildImportedCollection({ setId, setTitle: title, profile: st.profile || "strict", files: st.files });
+    } catch (e) {
+      st.busy = false;
+      st.error = t("importError", { message: e.message });
+      render();
+      return;
+    }
+    if (!res.stats.accepted) {
+      st.busy = false;
+      st.preview = res;
+      st.error = t("importNoAccepted");
+      render();
+      return;
+    }
+    try {
+      await saveImportedCollection(res.collection);
+    } catch (e) {
+      st.busy = false;
+      st.error = t("importStoreError", { message: e.message });
+      render();
+      return;
+    }
+    IMPORTED = IMPORTED.filter((c) => c.setId !== setId).concat([res.collection]);
+    rebuildDataset();
+    pruneUnknownProblems(app.store, (id) => PROBLEM_BY_ID.has(id));
+    saveStore2();
+    const wasCurrent = app.currentId && !PROBLEM_BY_ID.has(app.currentId);
+    if (existing || wasCurrent) {
+      app.currentId = null;
+      app.session = null;
+      app.finished = true;
+      app.feedback = null;
+      app.hint = null;
+      app.wrongGuess = null;
+      app.skipped.clear();
+      app.roundDone.clear();
+    }
+    app.importState = null;
+    app.modal = "deck";
+    app.deckSet = setId;
+    showToast(t("importDoneToast", { n: res.stats.accepted, title }));
+    render();
+  }
+  async function removeImportedCollection(setId) {
+    const c = IMPORTED.find((x) => x.setId === setId);
+    if (!c) return;
+    const title = c.title || setId;
+    const n = (c.problems || []).length;
+    if (!window.confirm(t("removeImportedConfirm", { title, n }))) return;
+    try {
+      await deleteImportedCollection(setId);
+    } catch (e) {
+      showToast(t("removeImportedFailed", { message: e.message }));
+      return;
+    }
+    IMPORTED = IMPORTED.filter((x) => x.setId !== setId);
+    const removedIds = new Set((c.problems || []).map((p) => p.id));
+    for (const p of Object.values(app.store.progress || {})) {
+      if (p && p.prefs && p.prefs.collection === setId) p.prefs.collection = "all";
+    }
+    rebuildDataset();
+    pruneUnknownProblems(app.store, (id) => PROBLEM_BY_ID.has(id));
+    saveStore2();
+    for (const id of removedIds) {
+      app.skipped.delete(id);
+      app.roundDone.delete(id);
+    }
+    if (app.currentId && !PROBLEM_BY_ID.has(app.currentId)) {
+      app.currentId = null;
+      app.session = null;
+      app.finished = true;
+      app.feedback = null;
+      app.hint = null;
+      app.wrongGuess = null;
+      app.skipped.clear();
+      app.roundDone.clear();
+    }
+    if (app.deckSet === setId) app.deckSet = null;
+    showToast(t("removeImportedDone", { title }));
+    render();
+  }
   function nextCardId() {
     const p = prog();
     return chooseNextId({
-      problems: PROBLEMS,
+      problems: scopedProblems(),
       progress: p,
       now: now(),
       skipped: app.skipped,
@@ -2683,17 +3983,22 @@
     const today = dayKey(ts);
     const p = prog();
     const cards = p.cards;
+    const scoped = scopedProblems();
+    const scopedIds = new Set(scoped.map((x) => x.id));
     let due = 0, learning = 0, review = 0, seen = 0, introducedToday = 0;
+    for (const c of Object.values(cards)) {
+      if (c && c.introducedOn === today) introducedToday += 1;
+    }
     for (const id of Object.keys(cards)) {
+      if (!scopedIds.has(id)) continue;
       const c = cards[id];
       if (!c || !c.phase || c.phase === "new") continue;
       seen += 1;
       if (c.phase === "learning") learning += 1;
       if (c.phase === "review") review += 1;
-      if (c.introducedOn === today) introducedToday += 1;
       if (c.due <= ts) due += 1;
     }
-    const unseen = PROBLEMS.filter((p2) => !cards[p2.id]).length;
+    const unseen = scoped.filter((x) => !cards[x.id]).length;
     const limit = p.prefs.newPerDay;
     const remainingNew = limit > 0 ? Math.max(0, limit - introducedToday) : unseen;
     const newAvail = Math.min(unseen, remainingNew);
@@ -2776,10 +4081,16 @@
   function doHint() {
     const s = app.session;
     if (!s) return;
+    if (app.hint) {
+      app.hintVisible = !app.hintVisible;
+      render();
+      return;
+    }
     const p = s.hint();
     if (!p) return;
     const [dx, dy] = transformPoint(app.form, p.x, p.y, s.puzzle.size);
     app.hint = { x: dx, y: dy };
+    app.hintVisible = true;
     app.wrongGuess = null;
     app.feedback = { kind: "hint" };
     render();
@@ -2815,8 +4126,13 @@
       render();
     }
   }
-  function doSkip() {
-    if (!app.session || !app.currentId) return;
+  function doNextProblem() {
+    const s = app.session;
+    if (!s || !app.currentId) return;
+    if (s.isSolved) {
+      rate("good");
+      return;
+    }
     app.skipped.add(app.currentId);
     startNext();
   }
@@ -3057,6 +4373,10 @@
     </button>
     <div class="top-actions">
       <button class="btn ghost" data-action="open-deck" aria-label="${esc(t("library"))}">${icon("grid")}<span>${esc(t("library"))}</span></button>
+      <div class="view-switch lang-switch" role="group" aria-label="${esc(t("setLanguage"))}">
+        <button class="view-option${lang() === "zh" ? " is-active" : ""}" data-action="set-main-language" data-lang="zh" aria-pressed="${lang() === "zh"}" title="${esc(t("setLanguage"))}" lang="zh-CN">\u4E2D\u6587</button>
+        <button class="view-option${lang() === "en" ? " is-active" : ""}" data-action="set-main-language" data-lang="en" aria-pressed="${lang() === "en"}" title="${esc(t("setLanguage"))}" lang="en">EN</button>
+      </div>
       <button class="btn ghost" data-action="open-settings" aria-label="${esc(t("settings"))}">${icon("gear")}<span>${esc(t("settings"))}</span></button>
     </div>
   </header>`;
@@ -3072,7 +4392,7 @@
   }
   function renderInfo() {
     const st = stats();
-    const total = PROBLEMS.length;
+    const total = scopedProblems().length;
     const pct = total ? Math.round(st.seen / total * 100) : 0;
     let problemCard = "";
     if (app.session && app.currentId) {
@@ -3089,6 +4409,7 @@
         <div class="badge to-play ${p.toPlay === "B" ? "is-black" : "is-white"}"><span class="stone-dot ${p.toPlay === "B" ? "b" : "w"}"></span>${esc(sideLabel)}</div>
       </div>
       ${p.prompt ? `<div class="task-row"><span class="task-label">${esc(t("taskLabel"))}</span><span class="task-text">${esc(p.prompt)}</span></div>` : ""}
+      ${p.unresolvedVariations && p.unresolvedVariations.length ? `<p class="micro">${esc(t("unknownVariationsNote", { n: p.unresolvedVariations.length }))}</p>` : ""}
       <dl class="facts">
         <div class="fact"><dt>${esc(t("attemptLabel"))}</dt><dd>${esc(t("mistakes"))} ${s.mistakes} \xB7 ${esc(t("hints"))} ${s.hintsUsed}</dd></div>
         <div class="fact"><dt>${esc(t("nextReview"))}</dt><dd><span class="status-dot ${stt.key}"></span>${esc(stt.text)}</dd></div>
@@ -3179,7 +4500,7 @@
       geom,
       interactive,
       lastMove: toDisplayMove(s.lastMove()),
-      hint: app.hint,
+      hint: app.hintVisible ? app.hint : null,
       wrongGuess: app.wrongGuess,
       numbers: boardNumbers
     });
@@ -3235,22 +4556,26 @@
         return `<button class="rate rate-${r}" data-action="rate" data-rating="${r}"><span class="rate-label">${esc(t("rating" + k))}</span><span class="rate-due">${esc(formatDueDelay(lang(), preview[r]))}</span></button>`;
       }).join("")}
       </div>
+      <button class="btn soft wide next-btn" data-action="next-problem" title="${esc(t("nextProblemHint"))}">
+        <span>${esc(t("nextProblemBtn"))} <span aria-hidden="true">\u2192</span></span>
+        <small class="next-sub">${esc(t("nextProblemSub"))}</small>
+      </button>
       <p class="micro center">${esc(t("shortcutsBody"))}</p>
     </section>`;
     } else if (s.isRefuting) {
       controls = `<div class="control-stack">
       <button class="btn solid wide" data-action="retry">${icon("refresh")}<span>${esc(t("retry"))}</span></button>
-      <button class="btn text wide" data-action="skip">${esc(t("skip"))}</button>
+      <button class="btn text wide" data-action="next-problem" title="${esc(t("nextProblemHint"))}">${esc(t("nextProblemBtn"))}</button>
     </div>`;
     } else {
       controls = `<div class="control-stack">
       <div class="controls-grid">
-        <button class="btn soft" data-action="hint">${icon("bulb")}<span>${esc(t("hint"))}</span></button>
+        <button class="btn soft" data-action="hint" aria-pressed="${!!(app.hint && app.hintVisible)}">${icon("bulb")}<span>${esc(t(app.hint && app.hintVisible ? "hideHint" : "hint"))}</span></button>
         <button class="btn soft" data-action="show-solution">${icon("eye")}<span>${esc(t("showSolution"))}</span></button>
       </div>
       <div class="controls-grid two">
         <button class="btn text" data-action="undo" ${s.history.length ? "" : "disabled"}>${icon("undo")}<span>${esc(t("undo"))}</span></button>
-        <button class="btn text" data-action="skip">${icon("skip")}<span>${esc(t("skip"))}</span></button>
+        <button class="btn text" data-action="next-problem" title="${esc(t("nextProblemHint"))}">${icon("skip")}<span>${esc(t("nextProblemBtn"))}</span></button>
       </div>
     </div>`;
     }
@@ -3265,6 +4590,7 @@
     const randomRound = (prog().prefs.pickMode || "sequence") === "random" && app.roundDone.size > 0;
     const canRestart = skippedCount > 0 || randomRound;
     let notes = [];
+    if (activeCollection()) notes.push(t("doneScope", { name: activeCollectionTitle() }));
     if (st.limit > 0 && st.newAvail === 0 && st.unseen > 0) notes.push(t("doneLimit", { limit: st.limit }));
     if (st.unseen === 0) notes.push(t("doneAll"));
     let nextDue = null;
@@ -3287,10 +4613,376 @@
     </div>
   </section>`;
   }
+  function editorErrorText(err) {
+    if (err.code === "parse") return t("editorErrParse", { detail: err.detail || "" });
+    if (err.code === "illegal") return t("editorErrIllegal", { detail: err.detail || "" });
+    const map = {
+      rootSuccess: "editorErrRootSuccess",
+      setupBlack: "editorErrSetupBlack",
+      setupWhite: "editorErrSetupWhite",
+      noMoves: "editorErrNoMoves",
+      notBlack: "editorErrNotBlack",
+      noSuccess: "editorErrNoSuccess",
+      mainNotSuccess: "editorErrMainNotSuccess",
+      noBranch: "editorErrNoBranch",
+      successChildren: "editorErrSuccessChildren"
+    };
+    return t(map[err.code] || "editorErrGeneric");
+  }
+  function editorWarningText(w) {
+    return t(w.code === "noWrongBranch" ? "editorWarnNoWrong" : "editorErrGeneric");
+  }
+  function editorCheckContent(ed, validation) {
+    const v = validation || validateEditorState(ed);
+    const warnings = v.warnings.map((w) => `<li class="editor-warn">${esc(editorWarningText(w))}</li>`).join("");
+    if (v.ok) return `<p class="editor-ok">\u2713 ${esc(t("editorReady"))}</p>${warnings ? `<ul class="editor-warnings">${warnings}</ul>` : ""}`;
+    const errors = v.errors.map((e) => `<li>${esc(editorErrorText(e))}</li>`).join("");
+    return `<ul class="editor-errors">${errors}</ul>${warnings ? `<ul class="editor-warnings">${warnings}</ul>` : ""}`;
+  }
+  function editorSetGroups() {
+    return problemSetGroups();
+  }
+  function editorNewSetMode(ed) {
+    return ed.setChoice === "__new__" || !PROBLEMS.some((p) => p.set === ed.setChoice);
+  }
+  function editorSetTarget(ed) {
+    if (!editorNewSetMode(ed)) {
+      const g = editorSetGroups().find((x) => x.id === ed.setChoice);
+      if (g) return { setId: g.id, setTitle: g.title };
+    }
+    return { setId: String(ed.newSetId || "").trim(), setTitle: String(ed.newSetTitle || "").trim() };
+  }
+  function openEditor() {
+    const ed = newEditorState();
+    app.editor = {
+      ...ed,
+      mode: "setup",
+      tool: "B",
+      undoStack: [],
+      redoStack: [],
+      dirty: false,
+      serverAvailable: null,
+      setChoice: "__new__",
+      newSetId: "my-tsumego",
+      newSetTitle: "My tsumego",
+      saving: false,
+      saveError: null,
+      saved: null
+    };
+    app.modal = "editor";
+    app.editorGeom = null;
+    app.editorBoard = null;
+    render();
+    fetch("__author/status", { cache: "no-store" }).then((r) => r.ok ? r.json() : Promise.reject(new Error("no authoring endpoint"))).then((j) => {
+      if (!app.editor) return;
+      app.editor.serverAvailable = !!(j && j.ok && j.authoring);
+      if (app.modal === "editor") render();
+    }).catch(() => {
+      if (!app.editor) return;
+      app.editor.serverAvailable = false;
+      if (app.modal === "editor") render();
+    });
+  }
+  function closeEditor() {
+    if (app.editor && app.editor.dirty && !window.confirm(t("editorDiscardConfirm"))) return;
+    app.editor = null;
+    app.editorGeom = null;
+    app.editorBoard = null;
+    app.modal = "deck";
+    render();
+  }
+  function editorRecordChange(before) {
+    const ed = app.editor;
+    if (!ed) return;
+    ed.undoStack.push(before);
+    if (ed.undoStack.length > 100) ed.undoStack.shift();
+    ed.redoStack = [];
+    ed.dirty = true;
+    ed.saved = null;
+    ed.saveError = null;
+  }
+  function editorUndo() {
+    const ed = app.editor;
+    if (!ed || !ed.undoStack.length) return;
+    ed.redoStack.push(editorSnapshot(ed));
+    restoreEditorSnapshot(ed, ed.undoStack.pop());
+    ed.dirty = true;
+    ed.saved = null;
+    ed.saveError = null;
+    render();
+  }
+  function editorRedo() {
+    const ed = app.editor;
+    if (!ed || !ed.redoStack.length) return;
+    ed.undoStack.push(editorSnapshot(ed));
+    restoreEditorSnapshot(ed, ed.redoStack.pop());
+    ed.dirty = true;
+    ed.saved = null;
+    ed.saveError = null;
+    render();
+  }
+  function editorBoardError(res) {
+    const code = res.code || "";
+    let msg = t("editorErrGeneric");
+    if (code === "afterSuccess") msg = t("editorAfterSuccess");
+    else if (code === "invalidPosition") msg = t("editorInvalidPosition", { detail: res.detail || "" });
+    else if (code === "occupied") msg = t("editorOccupied");
+    else if (code === "outOfBoard") msg = t("editorOutOfBoard");
+    else if (code === "illegal") msg = t("editorIllegal", { detail: res.detail || "" });
+    showToast(msg);
+  }
+  function editorBoardAt(x, y, button = "left") {
+    const ed = app.editor;
+    if (!ed) return;
+    if (ed.mode === "setup") {
+      const tool = button === "right" ? "erase" : ed.tool;
+      const before2 = editorSnapshot(ed);
+      const res2 = editorSetupClick(ed, x, y, tool);
+      if (res2.changed) {
+        editorRecordChange(before2);
+        render();
+      }
+      return;
+    }
+    const before = editorSnapshot(ed);
+    const res = editorPlayClick(ed, x, y);
+    if (!res.ok) {
+      editorBoardError(res);
+      return;
+    }
+    if (res.created) editorRecordChange(before);
+    render();
+  }
+  function editorRefreshValidationDom() {
+    const ed = app.editor;
+    if (!ed) return;
+    const v = validateEditorState(ed);
+    const body = document.getElementById("editor-check-body");
+    if (body) body.innerHTML = editorCheckContent(ed, v);
+    const dl = document.querySelector('[data-action="editor-download"]');
+    if (dl) dl.disabled = !(v.ok && !ed.saving);
+    const sv = document.querySelector('[data-action="editor-save-library"]');
+    if (sv) sv.disabled = !(v.ok && ed.serverAvailable === true && !ed.saving);
+    const cls = document.getElementById("editor-cls-badge");
+    if (cls) {
+      const cur = editorPath(ed).at(-1);
+      const c = cur.id === ed.root.id ? "neutral" : classifyComment(cur.comment);
+      cls.textContent = t(c === "success" ? "editorClassSuccess" : c === "failure" ? "editorClassFailure" : "editorClassNeutral");
+      cls.className = `editor-cls editor-cls-${c}`;
+    }
+  }
+  function editorDownloadSgf() {
+    const ed = app.editor;
+    if (!ed) return;
+    const v = validateEditorState(ed);
+    if (!v.ok) {
+      render();
+      return;
+    }
+    const target = editorSetTarget(ed);
+    const base = EDITOR_SET_ID_RE.test(target.setId) ? target.setId : "tsumego";
+    const blob = new Blob([v.sgfText], { type: "application/x-go-sgf;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = editorDownloadName(base);
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2e3);
+    showToast(t("editorDownloaded"));
+  }
+  function editorSaveToLibrary() {
+    const ed = app.editor;
+    if (!ed || ed.saving) return;
+    const target = editorSetTarget(ed);
+    if (!EDITOR_SET_ID_RE.test(target.setId)) {
+      ed.saveError = t("editorErrSetId");
+      ed.saved = null;
+      render();
+      return;
+    }
+    if (editorNewSetMode(ed) && !target.setTitle) {
+      ed.saveError = t("editorErrSetTitle");
+      ed.saved = null;
+      render();
+      return;
+    }
+    if (ed.serverAvailable !== true) {
+      showToast(t("editorServerUnavailable"));
+      return;
+    }
+    const v = validateEditorState(ed);
+    if (!v.ok) {
+      render();
+      return;
+    }
+    ed.saving = true;
+    ed.saveError = null;
+    ed.saved = null;
+    render();
+    fetch("__author/save", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sgfText: v.sgfText, setId: target.setId, setTitle: target.setTitle })
+    }).then(async (r) => {
+      let body = null;
+      try {
+        body = await r.json();
+      } catch (e) {
+      }
+      if (!r.ok || !body || !body.ok) throw new Error(body && body.error || `HTTP ${r.status}`);
+      return body;
+    }).then((res) => {
+      if (!app.editor) return;
+      app.editor.saving = false;
+      app.editor.saved = res;
+      app.editor.dirty = false;
+      render();
+      showToast(t("editorSaved", { id: res.id }));
+      setTimeout(() => {
+        if (app.modal === "editor") location.reload();
+      }, 1200);
+    }).catch((err) => {
+      if (!app.editor) return;
+      app.editor.saving = false;
+      app.editor.saveError = t("editorSaveFailed", { msg: String(err && err.message || err) });
+      render();
+    });
+  }
+  function renderEditorModal() {
+    const ed = app.editor;
+    if (!ed) return "";
+    const replay = replayEditor(ed);
+    const path = replay.path;
+    const cur = path[path.length - 1];
+    const moveNo = path.length - 1;
+    const validation = validateEditorState(ed);
+    const puzzleStub = {
+      size: EDITOR_SIZE,
+      toPlay: "B",
+      view: {
+        crop: { x0: 0, y0: 0, x1: EDITOR_SIZE - 1, y1: EDITOR_SIZE - 1 },
+        full: { x0: 0, y0: 0, x1: EDITOR_SIZE - 1, y1: EDITOR_SIZE - 1 }
+      }
+    };
+    const geom = boardGeometry(puzzleStub, "full", 0);
+    app.editorGeom = geom;
+    app.editorBoard = replay.board;
+    app.editorTurn = replay.turn;
+    const boardSvg = renderBoardSvg({
+      puzzle: puzzleStub,
+      board: replay.board,
+      geom,
+      interactive: false,
+      lastMove: replay.lastMove,
+      hint: null,
+      wrongGuess: null,
+      numbers: null
+    }).svg;
+    const mode = ed.mode === "play" ? "play" : "setup";
+    const tool = ed.tool === "W" || ed.tool === "erase" ? ed.tool : "B";
+    const curInfo = moveNo === 0 ? t("editorAtRoot") : t("editorMoveInfo", { n: moveNo, color: cur.move.color === "B" ? t("editorColorB") : t("editorColorW"), coord: colLabel(cur.move.x) + rowLabel(cur.move.y, EDITOR_SIZE) });
+    const curCls = cur.id === ed.root.id ? "neutral" : classifyComment(cur.comment);
+    const children = cur.children || [];
+    const childHtml = children.length ? children.map((c, i) => {
+      const m = c.move;
+      const cls = classifyComment(c.comment);
+      return `<div class="editor-var${i === 0 ? " is-main" : ""}">
+        <button type="button" class="editor-var-go" data-action="editor-go" data-id="${c.id}" title="${esc(t("editorGoChild"))}">
+          <span>${esc(m.color)} ${esc(colLabel(m.x) + rowLabel(m.y, EDITOR_SIZE))}</span>${cls === "success" ? ' <span class="editor-var-ok" title="' + esc(t("editorClassSuccess")) + '">\u2713</span>' : ""}${i === 0 ? ` <span class="editor-var-main">${esc(t("editorMain"))}</span>` : ""}
+        </button>
+        ${i > 0 ? `<button type="button" class="editor-var-btn" data-action="editor-make-main" data-id="${c.id}" title="${esc(t("editorMakeMain"))}" aria-label="${esc(t("editorMakeMain"))}">\u2191</button>` : ""}
+        <button type="button" class="editor-var-btn" data-action="editor-delete-node" data-id="${c.id}" title="${esc(t("editorDeleteBranch"))}" aria-label="${esc(t("editorDeleteBranch"))}">\u2715</button>
+      </div>`;
+    }).join("") : `<p class="micro editor-empty">${esc(t("editorNoChildren"))}</p>`;
+    const groups = editorSetGroups();
+    const isNew = editorNewSetMode(ed);
+    const setOptions = `<option value="__new__"${isNew ? " selected" : ""}>${esc(t("editorNewSetOption"))}</option>` + groups.map((g) => `<option value="${esc(g.id)}"${g.id === ed.setChoice ? " selected" : ""}>${esc(g.title)} (${g.count})</option>`).join("");
+    const newSetFields = isNew ? `
+    <div class="editor-field"><label for="editor-set-id">${esc(t("editorSetId"))}</label><input id="editor-set-id" class="text-input" data-editor-field="newSetId" value="${esc(ed.newSetId)}" maxlength="64" spellcheck="false" autocomplete="off"></div>
+    <p class="micro">${esc(t("editorSetIdHint"))}</p>
+    <div class="editor-field"><label for="editor-set-title">${esc(t("editorSetTitle"))}</label><input id="editor-set-title" class="text-input" data-editor-field="newSetTitle" value="${esc(ed.newSetTitle)}" maxlength="120" autocomplete="off"></div>` : "";
+    const serverState = ed.serverAvailable;
+    const serverText = serverState === null ? t("editorServerChecking") : serverState ? t("editorServerAvailable") : t("editorServerUnavailable");
+    const canSave = validation.ok && serverState === true && !ed.saving;
+    const canDownload = validation.ok && !ed.saving;
+    const isCorrect = /^Correct\b/i.test(cur.comment || "");
+    const isAlso = /^(?:Also correct|This is also correct)\b/i.test(cur.comment || "");
+    const curPrompt = cur.id === ed.root.id;
+    return `<div class="overlay editor-overlay">
+    <div class="modal editor-modal" role="dialog" aria-modal="true" aria-label="${esc(t("editorTitle"))}">
+      <div class="modal-head editor-head">
+        <div><h2>${esc(t("editorTitle"))}</h2><p class="modal-sub">${esc(t("editorSubtitle"))}</p></div>
+        <button type="button" class="icon-btn" data-action="editor-close" aria-label="${esc(t("close"))}">\u2715</button>
+      </div>
+      <div class="editor-grid">
+        <div class="editor-board-col">
+          <div class="editor-board" role="group" aria-label="${esc(t("editorBoardLabel"))}">${boardSvg}</div>
+          <p class="micro editor-board-hint">${esc(mode === "setup" ? t("editorSetupHint") : t("editorPlayHint"))}</p>
+        </div>
+        <aside class="editor-side">
+          <section class="editor-panel">
+            <div class="view-switch editor-switch" role="group">
+              <button type="button" class="view-option${mode === "setup" ? " is-active" : ""}" data-action="editor-mode" data-mode="setup" aria-pressed="${mode === "setup"}">${esc(t("editorModeSetup"))}</button>
+              <button type="button" class="view-option${mode === "play" ? " is-active" : ""}" data-action="editor-mode" data-mode="play" aria-pressed="${mode === "play"}">${esc(t("editorModePlay"))}</button>
+            </div>
+            ${mode === "setup" ? `<div class="view-switch editor-switch editor-tools" role="group">
+                <button type="button" class="view-option${tool === "B" ? " is-active" : ""}" data-action="editor-tool" data-tool="B" aria-pressed="${tool === "B"}">${esc(t("editorToolBlack"))}</button>
+                <button type="button" class="view-option${tool === "W" ? " is-active" : ""}" data-action="editor-tool" data-tool="W" aria-pressed="${tool === "W"}">${esc(t("editorToolWhite"))}</button>
+                <button type="button" class="view-option${tool === "erase" ? " is-active" : ""}" data-action="editor-tool" data-tool="erase" aria-pressed="${tool === "erase"}">${esc(t("editorToolErase"))}</button>
+              </div>` : `<p class="editor-turn"><span class="stone-dot ${replay.turn === "B" ? "b" : "w"}"></span>${esc(replay.turn === "B" ? t("blackToPlay") : t("whiteToPlay"))}</p>`}
+          </section>
+          <section class="editor-panel">
+            <h3>${esc(t("editorTree"))}</h3>
+            <div class="editor-current" title="${esc(t("editorTree"))}">${esc(curInfo)}</div>
+            <div class="editor-nav" role="group">
+              <button type="button" class="btn soft small" data-action="editor-first" title="${esc(t("editorNavFirst"))}" aria-label="${esc(t("editorNavFirst"))}"${moveNo === 0 ? " disabled" : ""}>\u23EE</button>
+              <button type="button" class="btn soft small" data-action="editor-back" title="${esc(t("editorNavBack"))}" aria-label="${esc(t("editorNavBack"))}"${moveNo === 0 ? " disabled" : ""}>\u2190</button>
+              <button type="button" class="btn soft small" data-action="editor-next" title="${esc(t("editorNavNext"))}" aria-label="${esc(t("editorNavNext"))}"${children.length ? "" : " disabled"}>\u2192</button>
+              <button type="button" class="btn soft small" data-action="editor-undo" title="${esc(t("editorUndo"))}" aria-label="${esc(t("editorUndo"))}"${ed.undoStack.length ? "" : " disabled"}>\u21B6</button>
+              <button type="button" class="btn soft small" data-action="editor-redo" title="${esc(t("editorRedo"))}" aria-label="${esc(t("editorRedo"))}"${ed.redoStack.length ? "" : " disabled"}>\u21B7</button>
+            </div>
+            <div class="editor-var-head">${esc(t("editorVariations"))}</div>
+            <div class="editor-vars">${childHtml}</div>
+            ${cur.id !== ed.root.id ? `<button type="button" class="btn danger-ghost small" data-action="editor-delete-node" data-id="${cur.id}">${esc(t("editorDeleteCurrent"))}</button>` : ""}
+          </section>
+          <section class="editor-panel">
+            <h3>${esc(curPrompt ? t("editorPrompt") : t("editorComment"))}</h3>
+            <textarea class="text-input editor-textarea" data-editor-field="${curPrompt ? "prompt" : "comment"}" data-role="editor-text" rows="3" maxlength="2000" spellcheck="false">${esc(cur.comment)}</textarea>
+            <p class="micro">${esc(curPrompt ? t("editorPromptHint") : t("editorCommentHint"))}</p>
+            ${!curPrompt ? `<div class="btn-row editor-mark-row">
+              <button type="button" class="btn soft small${isAlso ? " is-on" : ""}" data-action="editor-mark" data-kind="also">${esc(t("editorMarkAlso"))}</button>
+              <button type="button" class="btn soft small${isCorrect ? " is-on" : ""}" data-action="editor-mark" data-kind="correct">${esc(t("editorMarkCorrect"))}</button>
+              <button type="button" class="btn text small" data-action="editor-mark" data-kind="none">${esc(t("editorMarkClear"))}</button>
+            </div>
+            <p class="micro editor-class">${esc(t("editorClass"))}: <span id="editor-cls-badge" class="editor-cls editor-cls-${curCls}">${esc(t(curCls === "success" ? "editorClassSuccess" : curCls === "failure" ? "editorClassFailure" : "editorClassNeutral"))}</span></p>` : ""}
+          </section>
+          <section class="editor-panel editor-check">
+            <h3>${esc(t("editorCheck"))}</h3>
+            <div id="editor-check-body">${editorCheckContent(ed, validation)}</div>
+          </section>
+          <section class="editor-panel editor-save">
+            <h3>${esc(t("editorSave"))}</h3>
+            <div class="editor-field"><label for="editor-set-choice">${esc(t("editorSaveTo"))}</label><select id="editor-set-choice" class="editor-select" data-editor-field="setChoice">${setOptions}</select></div>
+            ${newSetFields}
+            <p class="micro editor-server-state">${esc(serverText)}</p>
+            ${ed.saveError ? `<p class="editor-save-error">${esc(ed.saveError)}</p>` : ""}
+            ${ed.saved ? `<p class="editor-saved">${esc(t("editorSaved", { id: ed.saved.id }))}</p>` : ""}
+            <div class="btn-row">
+              <button type="button" class="btn solid small" data-action="editor-save-library"${canSave ? "" : " disabled"}>${esc(ed.saving ? t("editorSaving") : t("editorSaveLibrary"))}</button>
+              <button type="button" class="btn soft small" data-action="editor-download"${canDownload ? "" : " disabled"}>${esc(t("editorDownload"))}</button>
+            </div>
+          </section>
+        </aside>
+      </div>
+    </div>
+  </div>`;
+  }
   function renderDeckModal() {
-    const st = stats();
     const ts = now();
     const cards = prog().cards;
+    const active = activeCollection();
     const groups = [];
     for (const p of PROBLEMS) {
       let g = groups[groups.length - 1];
@@ -3309,27 +5001,138 @@
       }
       return `<button class="deck-cell st-${cls}${app.currentId === p.id ? " current" : ""}" data-action="start-card" data-id="${esc(p.id)}" title="${esc(`${p.setTitle} \xB7 ${p.label}`)}">${String(p.index).padStart(2, "0")}</button>`;
     };
-    const sections = groups.map((g) => {
+    const scopeRow = `<div class="deck-scope-row">
+    <span class="eyebrow">${esc(t("trainingCollection"))}</span>
+    <strong>${esc(activeCollectionTitle())}</strong>
+    ${active ? `<button type="button" class="btn link small" data-action="train-set" data-set="all">${esc(t("allCollections"))}</button>` : ""}
+  </div>`;
+    const newButton = `<button type="button" class="btn soft small" data-action="open-editor">\uFF0B ${esc(t("editorNew"))}</button>`;
+    const importButton = `<button type="button" class="btn soft small" data-action="open-import">${esc(t("importCollection"))}</button>`;
+    const closeButton = `<button type="button" class="icon-btn" data-action="close-modal" aria-label="${esc(t("close"))}">\u2715</button>`;
+    const legend = `<div class="deck-legend">
+    <span><i class="lg new"></i>${esc(t("deckLegendNew"))}</span>
+    <span><i class="lg learning"></i>${esc(t("deckLegendLearning"))}</span>
+    <span><i class="lg due"></i>${esc(t("deckLegendDue"))}</span>
+    <span><i class="lg scheduled"></i>${esc(t("deckLegendScheduled"))}</span>
+  </div>`;
+    const viewGroup = app.deckSet ? groups.find((g) => g.id === app.deckSet) : null;
+    if (viewGroup) {
+      const done = viewGroup.items.filter((p) => cards[p.id]).length;
+      const isActive = active === viewGroup.id;
+      const isImported = IMPORTED.some((c) => c.setId === viewGroup.id);
+      return `<div class="overlay" data-action="backdrop">
+      <div class="modal deck-modal" role="dialog" aria-modal="true" aria-label="${esc(t("deckTitle"))}">
+        <div class="modal-head">
+          <div>
+            <button type="button" class="btn link small deck-back" data-action="deck-collections">\u2190 ${esc(t("deckBack"))}</button>
+            <h2>${esc(viewGroup.title)}</h2>
+            <p class="modal-sub">${esc(t("deckSetMeta", { done, total: viewGroup.items.length }))}</p>
+          </div>
+          <div class="modal-head-actions">
+            <button type="button" class="btn soft small deck-train-btn${isActive ? " is-on" : ""}" data-action="train-set" data-set="${esc(viewGroup.id)}" aria-pressed="${isActive}">${isActive ? "\u2713 " : ""}${esc(isActive ? t("training") : t("trainSet"))}</button>
+            ${isImported ? `<button type="button" class="btn danger-ghost small" data-action="delete-imported" data-set="${esc(viewGroup.id)}">${esc(t("removeCollection"))}</button>` : ""}
+            ${importButton}
+            ${newButton}
+            ${closeButton}
+          </div>
+        </div>
+        ${scopeRow}
+        ${legend}
+        <section class="deck-set deck-single" data-set="${esc(viewGroup.id)}">
+          <div class="deck-grid">${viewGroup.items.map(cellFor).join("")}</div>
+        </section>
+        <p class="micro center">${esc(t("deckHint"))}</p>
+      </div>
+    </div>`;
+    }
+    const rows = groups.map((g) => {
       const done = g.items.filter((p) => cards[p.id]).length;
-      return `<section class="deck-set" data-set="${esc(g.id)}">
-        <div class="deck-set-head"><h3 class="deck-set-title">${esc(g.title)}</h3><span class="deck-set-meta">${esc(t("deckSetMeta", { done, total: g.items.length }))}</span></div>
-        <div class="deck-grid">${g.items.map(cellFor).join("")}</div>
-      </section>`;
+      const isActive = active === g.id;
+      const isImported = IMPORTED.some((c) => c.setId === g.id);
+      return `<div class="collection-row-wrap">
+      <button type="button" class="collection-row${isActive ? " is-active" : ""}" data-action="open-collection" data-set="${esc(g.id)}">
+      <span class="collection-row-body">
+        <span class="collection-row-title">${esc(g.title)}</span>
+        <span class="collection-row-meta">${esc(t("deckSetMeta", { done, total: g.items.length }))}</span>
+      </span>
+      <span class="collection-row-side">${isActive ? `<span class="collection-row-badge">\u2713 ${esc(t("training"))}</span>` : ""}<span class="collection-row-arrow" aria-hidden="true">\u2192</span></span>
+      </button>
+      ${isImported ? `<button type="button" class="icon-btn danger collection-remove" data-action="delete-imported" data-set="${esc(g.id)}" title="${esc(t("removeCollection"))}" aria-label="${esc(t("removeCollection") + ": " + g.title)}">\u2715</button>` : ""}
+    </div>`;
     }).join("");
     return `<div class="overlay" data-action="backdrop">
     <div class="modal deck-modal" role="dialog" aria-modal="true" aria-label="${esc(t("deckTitle"))}">
       <div class="modal-head">
-        <div><h2>${esc(t("deckTitle"))}</h2><p class="modal-sub">${esc(t("deckSummary", { total: PROBLEMS.length, new: st.unseen, learning: st.learning, review: st.review }))}</p></div>
-        <button class="icon-btn" data-action="close-modal" aria-label="${esc(t("close"))}">\u2715</button>
+        <div><h2>${esc(t("deckTitle"))}</h2><p class="modal-sub">${esc(t("deckPickCollection", { n: groups.length, total: PROBLEMS.length }))}</p></div>
+        <div class="modal-head-actions">${importButton}${newButton}${closeButton}</div>
       </div>
-      <div class="deck-legend">
-        <span><i class="lg new"></i>${esc(t("deckLegendNew"))}</span>
-        <span><i class="lg learning"></i>${esc(t("deckLegendLearning"))}</span>
-        <span><i class="lg due"></i>${esc(t("deckLegendDue"))}</span>
-        <span><i class="lg scheduled"></i>${esc(t("deckLegendScheduled"))}</span>
+      ${scopeRow}
+      <div class="deck-collections">${rows}</div>
+      <p class="micro center">${esc(t("deckCollectionsHint"))}</p>
+    </div>
+  </div>`;
+  }
+  function importSkipLabel(code) {
+    const keys = {
+      parse: "importSkipParse",
+      noSuccess: "importSkipNoSuccess",
+      noSetup: "importSkipNoSetup",
+      illegal: "importSkipIllegal",
+      convert: "importSkipConvert",
+      encoding: "importSkipEncoding"
+    };
+    return t(keys[code] || "importSkipOther");
+  }
+  function renderImportModal() {
+    const st = app.importState || { files: [], rootName: "", title: "", setId: "", profile: "strict", busy: false, error: null, preview: null };
+    const preview = st.preview;
+    const stats2 = preview && preview.stats;
+    const skipped = preview && preview.skipped || [];
+    const canImport = !st.busy && !!(stats2 && stats2.accepted > 0 && st.files.length);
+    const skipCounts = stats2 ? Object.entries(stats2.skipped || {}).filter(([, n]) => n > 0).map(([code, n]) => `${importSkipLabel(code)} \xD7${n}`).join(" \xB7 ") : "";
+    const skipRows = skipped.slice(0, 6).map((s) => `<li><code>${esc(s.file)}</code> \u2014 ${esc(importSkipLabel(s.code))}</li>`).join("");
+    const profile = st.profile === "answer-line" ? "answer-line" : "strict";
+    return `<div class="overlay" data-action="backdrop">
+    <div class="modal import-modal" role="dialog" aria-modal="true" aria-label="${esc(t("importCollection"))}">
+      <div class="modal-head">
+        <div><h2>${esc(t("importCollection"))}</h2><p class="modal-sub">${esc(t("importCollectionSub"))}</p></div>
+        <button type="button" class="icon-btn" data-action="close-modal" aria-label="${esc(t("close"))}">\u2715</button>
       </div>
-      <div class="deck-sets">${sections}</div>
-      <p class="micro center">${esc(t("deckHint"))}</p>
+      <p class="body-text">${esc(t("importIntro"))}</p>
+      <input type="file" id="import-folder" webkitdirectory multiple hidden>
+      <div class="import-pick-row">
+        <button type="button" class="btn soft" data-action="import-choose-folder" ${st.busy ? "disabled" : ""}>${esc(t("importChooseFolder"))}</button>
+        ${st.files.length ? `<span class="import-files">${esc(t("importFileSummary", { n: st.files.length, folder: st.rootName || "\u2014" }))}</span>` : ""}
+      </div>
+      ${st.files.length ? `<div class="import-fields">
+        <div class="form-row"><label for="import-title">${esc(t("importName"))}</label><input id="import-title" class="text-input" data-import-field="title" maxlength="80" value="${esc(st.title || "")}"></div>
+        <div class="form-row"><label for="import-set-id">${esc(t("importSetId"))}</label><input id="import-set-id" class="text-input" data-import-field="setId" maxlength="64" value="${esc(st.setId || "")}"></div>
+        <p class="micro">${esc(t("importSetIdHint"))}</p>
+        <div class="form-row"><label for="import-profile">${esc(t("importProfile"))}</label><select id="import-profile" data-import-profile>
+          <option value="strict" ${profile === "strict" ? "selected" : ""}>${esc(t("importProfileStrict"))}</option>
+          <option value="answer-line" ${profile === "answer-line" ? "selected" : ""}>${esc(t("importProfileAnswerLine"))}</option>
+        </select></div>
+        <p class="micro">${esc(profile === "answer-line" ? t("importProfileAnswerLineHint") : t("importProfileStrictHint"))}</p>
+      </div>` : ""}
+      ${preview ? `<section class="import-preview">
+        <div class="import-preview-grid">
+          <div><span class="import-stat-num">${stats2.files}</span><span class="import-stat-label">${esc(t("importStatScanned"))}</span></div>
+          <div><span class="import-stat-num">${stats2.accepted}</span><span class="import-stat-label">${esc(t("importStatAccepted"))}</span></div>
+          <div><span class="import-stat-num">${stats2.whiteToPlay}</span><span class="import-stat-label">${esc(t("importStatWhite"))}</span></div>
+          <div><span class="import-stat-num">${stats2.themeTags}</span><span class="import-stat-label">${esc(t("importStatThemes"))}</span></div>
+        </div>
+        <p class="micro">${esc(t("importPreviewLine", { converted: stats2.convertedAnswerLines, linear: stats2.linear, tags: preview.collection.taxonomy.tags.length }))}</p>
+        ${stats2.unknownVariations ? `<p class="micro">${esc(t("importUnknownVariations", { lines: stats2.unknownVariations, files: stats2.unknownVariationFiles }))}</p>` : ""}
+        ${stats2.promptPlaceholders ? `<p class="micro">${esc(t("importPromptPlaceholders", { n: stats2.promptPlaceholders }))}</p>` : ""}
+        ${skipped.length ? `<div class="import-skipped"><p class="micro">${esc(t("importSkippedSummary", { n: skipped.length }))}${skipCounts ? ` \u2014 ${esc(skipCounts)}` : ""}</p><ul class="import-skip-list">${skipRows}</ul>${skipped.length > 6 ? `<p class="micro">${esc(t("importSkippedMore", { n: skipped.length - 6 }))}</p>` : ""}</div>` : ""}
+        ${stats2.accepted === 0 ? `<p class="form-error">${esc(t("importNoAccepted"))}</p>` : ""}
+      </section>` : ""}
+      ${st.error ? `<p class="form-error">${esc(st.error)}</p>` : ""}
+      <div class="modal-foot">
+        <span class="modal-version">${st.busy ? esc(t("importScanning")) : ""}</span>
+        <button type="button" class="btn ghost" data-action="close-modal">${esc(t("cancel"))}</button>
+        <button type="button" class="btn solid" data-action="import-run" ${canImport && !st.busy ? "" : "disabled"}>${esc(t("importRun", { n: stats2 ? stats2.accepted : 0 }))}</button>
+      </div>
     </div>
   </div>`;
   }
@@ -3454,6 +5257,7 @@
     const newOpts = NEW_OPTIONS.map((n) => `<option value="${n}" ${Number(prefs.newPerDay) === n ? "selected" : ""}>${n === 0 ? esc(t("allProblems")) : esc(t("problemsUnit", { n }))}</option>`).join("");
     const langOpts = [["auto", t("langAuto")], ["zh", "\u4E2D\u6587"], ["en", "English"]].map(([v, label]) => `<option value="${v}" ${s.language === v ? "selected" : ""}>${esc(label)}</option>`).join("");
     const viewOpts = [["crop", t("viewCrop")], ["full", t("viewFull")]].map(([v, label]) => `<option value="${v}" ${s.view === v ? "selected" : ""}>${esc(label)}</option>`).join("");
+    const themeOpts = [["light", t("themeLight")], ["medium", t("themeMedium")], ["dark", t("themeDark")]].map(([v, label]) => `<option value="${v}" ${(s.theme || "light") === v ? "selected" : ""}>${esc(label)}</option>`).join("");
     const pickOpts = [["sequence", t("pickModeSequence")], ["random", t("pickModeRandom")]].map(([v, label]) => `<option value="${v}" ${(prefs.pickMode || "sequence") === v ? "selected" : ""}>${esc(label)}</option>`).join("");
     const credit = DATA && DATA.meta && DATA.meta.credit;
     const creditHtml = credit ? `<p class="body-text">${esc(t("aboutData", { attribution: credit.attribution, license: credit.license }))}</p>
@@ -3468,9 +5272,13 @@
       <p class="micro">${esc(t("setNewHint"))} \xB7 ${esc(t("forUser", { name: activeUser().name }))}</p>
       <div class="form-row"><label for="set-pick">${esc(t("setPickMode"))}</label><select id="set-pick" data-setting="pickMode">${pickOpts}</select></div>
       <p class="micro">${esc(t("setPickModeHint"))}</p>
+      <div class="form-row"><label for="set-collection">${esc(t("trainingCollection"))}</label><select id="set-collection" data-setting="collection">${collectionOptionsHtml()}</select></div>
+      <p class="micro">${esc(t("setCollectionHint"))}</p>
       <div class="form-row"><label for="set-lang">${esc(t("setLanguage"))}</label><select id="set-lang" data-setting="language">${langOpts}</select></div>
       <div class="form-row"><label for="set-view">${esc(t("setView"))}</label><select id="set-view" data-setting="view">${viewOpts}</select></div>
       <p class="micro">${esc(t("setViewHint"))}</p>
+      <div class="form-row"><label for="set-theme">${esc(t("setTheme"))}</label><select id="set-theme" data-setting="theme">${themeOpts}</select></div>
+      <p class="micro">${esc(t("setThemeHint"))}</p>
       <hr class="sep">
       <div class="form-row"><label>${esc(t("usersTitle"))}</label><button class="btn soft" data-action="open-users">${esc(t("manageUsers"))}</button></div>
       <p class="micro">${esc(t("usersSub"))}</p>
@@ -3503,7 +5311,7 @@
     ${finished ? renderDone() : renderBoardColumn()}
     ${finished ? "" : renderSide()}
   </main>
-  ${app.modal === "deck" ? renderDeckModal() : app.modal === "settings" ? renderSettingsModal() : app.modal === "users" ? renderUsersModal() : app.modal === "performance" ? renderPerformanceModal() : ""}
+  ${app.modal === "editor" ? renderEditorModal() : app.modal === "deck" ? renderDeckModal() : app.modal === "settings" ? renderSettingsModal() : app.modal === "users" ? renderUsersModal() : app.modal === "performance" ? renderPerformanceModal() : app.modal === "import" ? renderImportModal() : ""}
   ${app.toast ? `<div class="toast" role="status">${esc(app.toast.text)}</div>` : ""}
   <footer class="footer">
     <span class="footer-who"><span class="avatar avatar-sm" style="background:${esc(u.color)}">${esc(initialOf(u.name))}</span><span>${esc(t("currentUserLabel"))}: <strong>${esc(u.name)}</strong></span></span>
@@ -3518,6 +5326,8 @@
   function render() {
     if (!appEl) return;
     document.documentElement.lang = lang() === "zh" ? "zh-CN" : "en";
+    const theme = app.store && app.store.settings ? app.store.settings.theme : "light";
+    document.documentElement.dataset.theme = ["medium", "dark"].includes(theme) ? theme : "light";
     document.title = lang() === "zh" ? "Tsumego \xB7 \u6B7B\u6D3B\u9898\u8BAD\u7EC3" : "Tsumego \xB7 life & death trainer";
     const active = document.activeElement;
     const focusRole = active && active.dataset ? active.dataset.role : null;
@@ -3543,6 +5353,11 @@
       const target = e.target;
       const svg = target.closest && target.closest("svg.goban-svg");
       if (svg) {
+        if (app.modal === "editor" && app.editor && svg.closest(".editor-board")) {
+          const p = pointFromEvent(e, svg, app.editorGeom);
+          if (p) editorBoardAt(p.x, p.y);
+          return;
+        }
         if (!app.modal && app.session && app.interactive) {
           const p = pointFromEvent(e, svg, app.geom);
           if (p) handleBoardPoint(p.x, p.y);
@@ -3554,6 +5369,7 @@
       const action = el.dataset.action;
       if (action === "backdrop") {
         if (target === el) {
+          if (app.modal === "editor") return;
           app.modal = null;
           render();
         }
@@ -3562,12 +5378,117 @@
       switch (action) {
         case "open-deck":
           app.modal = "deck";
+          app.deckSet = null;
           render();
+          break;
+        case "open-collection": {
+          const id = el.dataset.set;
+          if (id && PROBLEMS.some((p) => p.set === id)) {
+            app.deckSet = id;
+            render();
+          }
+          break;
+        }
+        case "deck-collections":
+          app.deckSet = null;
+          render();
+          break;
+        case "open-editor":
+          openEditor();
+          break;
+        case "open-import":
+          openImportDialog();
+          break;
+        case "editor-close":
+          closeEditor();
+          break;
+        case "editor-mode": {
+          if (app.editor) {
+            app.editor.mode = el.dataset.mode === "play" ? "play" : "setup";
+            if (app.editor.mode === "setup") app.editor.currentId = app.editor.root.id;
+            render();
+          }
+          break;
+        }
+        case "editor-tool": {
+          if (app.editor && ["B", "W", "erase"].includes(el.dataset.tool)) {
+            app.editor.tool = el.dataset.tool;
+            render();
+          }
+          break;
+        }
+        case "editor-go": {
+          if (app.editor && editorGo(app.editor, Number(el.dataset.id))) render();
+          break;
+        }
+        case "editor-back": {
+          if (app.editor && editorBack(app.editor)) render();
+          break;
+        }
+        case "editor-first": {
+          if (app.editor) {
+            editorFirst(app.editor);
+            render();
+          }
+          break;
+        }
+        case "editor-next": {
+          if (app.editor && editorNext(app.editor)) render();
+          break;
+        }
+        case "editor-undo":
+          editorUndo();
+          break;
+        case "editor-redo":
+          editorRedo();
+          break;
+        case "editor-make-main": {
+          if (!app.editor) break;
+          const before = editorSnapshot(app.editor);
+          if (editorMakeMain(app.editor, Number(el.dataset.id))) {
+            editorRecordChange(before);
+            render();
+          }
+          break;
+        }
+        case "editor-delete-node": {
+          if (!app.editor) break;
+          const id = el.dataset.id ? Number(el.dataset.id) : app.editor.currentId;
+          const before = editorSnapshot(app.editor);
+          if (editorDeleteNode(app.editor, id)) {
+            editorRecordChange(before);
+            render();
+          }
+          break;
+        }
+        case "editor-mark": {
+          if (!app.editor || !app.editor.currentId) break;
+          const before = editorSnapshot(app.editor);
+          if (editorMark(app.editor, app.editor.currentId, el.dataset.kind)) {
+            editorRecordChange(before);
+            render();
+          }
+          break;
+        }
+        case "editor-save-library":
+          editorSaveToLibrary();
+          break;
+        case "editor-download":
+          editorDownloadSgf();
           break;
         case "open-settings":
           app.modal = "settings";
           render();
           break;
+        case "set-main-language": {
+          const next = el.dataset.lang === "zh" ? "zh" : "en";
+          if (app.store.settings.language !== next) {
+            app.store.settings.language = next;
+            saveStore2();
+            render();
+          }
+          break;
+        }
         case "open-users":
           openUsersModal();
           break;
@@ -3601,7 +5522,27 @@
           break;
         case "start-card": {
           const id = el.dataset.id;
-          if (id) startCard(id);
+          if (!id) break;
+          const picked = PROBLEM_BY_ID.get(id);
+          const curScope = activeCollection();
+          if (picked && curScope !== picked.set) {
+            prog().prefs.collection = picked.set;
+            app.skipped.clear();
+            app.roundDone.clear();
+            saveStore2();
+          }
+          startCard(id);
+          break;
+        }
+        case "train-set": {
+          const id = el.dataset.set === "all" ? "all" : el.dataset.set;
+          if (id !== "all" && !PROBLEMS.some((p) => p.set === id)) break;
+          prog().prefs.collection = id;
+          app.skipped.clear();
+          app.roundDone.clear();
+          saveStore2();
+          app.modal = null;
+          startNext();
           break;
         }
         case "set-view": {
@@ -3623,7 +5564,8 @@
           doUndo();
           break;
         case "skip":
-          doSkip();
+        case "next-problem":
+          doNextProblem();
           break;
         case "retry":
           doRetry();
@@ -3644,6 +5586,17 @@
           if (f) f.click();
           break;
         }
+        case "import-choose-folder": {
+          const f = document.getElementById("import-folder");
+          if (f) f.click();
+          break;
+        }
+        case "import-run":
+          commitImport();
+          break;
+        case "delete-imported":
+          removeImportedCollection(el.dataset.set);
+          break;
         case "reset":
           resetProgress();
           break;
@@ -3654,6 +5607,32 @@
     document.addEventListener("pointermove", (e) => {
       const ghost = document.getElementById("ghost");
       if (!ghost) return;
+      if (app.modal === "editor" && app.editor) {
+        if (e.pointerType === "touch") {
+          ghost.style.opacity = 0;
+          return;
+        }
+        const esvg = e.target.closest && e.target.closest(".editor-board svg.goban-svg");
+        if (!esvg || !app.editorGeom || !app.editorBoard) {
+          ghost.style.opacity = 0;
+          return;
+        }
+        if (app.editor.mode === "setup" && app.editor.tool === "erase") {
+          ghost.style.opacity = 0;
+          return;
+        }
+        const gp2 = ghostPosition(e, esvg, app.editorGeom);
+        if (!gp2 || app.editorBoard.get([gp2.x, gp2.y]) !== 0) {
+          ghost.style.opacity = 0;
+          return;
+        }
+        const color = app.editor.mode === "setup" ? app.editor.tool : app.editorTurn;
+        ghost.setAttribute("fill", color === "W" ? "url(#whiteStone)" : "url(#blackStone)");
+        ghost.setAttribute("cx", gp2.ux);
+        ghost.setAttribute("cy", gp2.uy);
+        ghost.style.opacity = 0.5;
+        return;
+      }
       if (e.pointerType === "touch") {
         ghost.style.opacity = 0;
         return;
@@ -3673,19 +5652,52 @@
         ghost.style.opacity = 0;
         return;
       }
+      ghost.setAttribute("fill", app.session.puzzle.toPlay === "W" ? "url(#whiteStone)" : "url(#blackStone)");
       ghost.setAttribute("cx", gp.ux);
       ghost.setAttribute("cy", gp.uy);
       ghost.style.opacity = 0.55;
     });
+    document.addEventListener("contextmenu", (e) => {
+      if (app.modal !== "editor" || !app.editor || app.editor.mode !== "setup") return;
+      const svg = e.target.closest && e.target.closest(".editor-board svg.goban-svg");
+      if (!svg) return;
+      e.preventDefault();
+      const p = pointFromEvent(e, svg, app.editorGeom);
+      if (p) editorBoardAt(p.x, p.y, "right");
+    });
     document.addEventListener("change", (e) => {
       const tgt = e.target;
+      if (app.modal === "import" && app.importState) {
+        if (tgt && tgt.id === "import-folder") {
+          const files = tgt.files;
+          handleImportFolder(files);
+          try {
+            tgt.value = "";
+          } catch (err) {
+          }
+          return;
+        }
+        if (tgt && tgt.matches && tgt.matches("[data-import-profile]")) {
+          app.importState.profile = tgt.value === "answer-line" ? "answer-line" : "strict";
+          recomputeImportPreview();
+          render();
+          return;
+        }
+      }
+      if (app.modal === "editor" && app.editor && tgt && tgt.dataset && tgt.dataset.editorField === "setChoice") {
+        app.editor.setChoice = tgt.value;
+        render();
+        return;
+      }
       if (tgt && tgt.matches && tgt.matches("[data-setting]")) {
         const key = tgt.dataset.setting;
         let val = tgt.value;
         if (key === "newPerDay") val = parseInt(val, 10) || 0;
         if (key === "view" && !["crop", "full"].includes(val)) val = "crop";
+        if (key === "theme" && !["light", "medium", "dark"].includes(val)) val = "light";
         if (key === "language" && !["auto", "zh", "en"].includes(val)) val = "auto";
         if (key === "pickMode" && !["sequence", "random"].includes(val)) val = "sequence";
+        if (key === "collection" && val !== "all" && !PROBLEMS.some((p) => p.set === val)) val = "all";
         if (key === "newPerDay") prog().prefs.newPerDay = NEW_OPTIONS.includes(val) ? val : 10;
         else if (key === "pickMode") {
           if ((prog().prefs.pickMode || "sequence") !== val) {
@@ -3693,9 +5705,15 @@
             app.roundDone.clear();
             app.skipped.clear();
           }
+        } else if (key === "collection") {
+          if ((prog().prefs.collection || "all") !== val) {
+            prog().prefs.collection = val;
+            app.skipped.clear();
+            app.roundDone.clear();
+          }
         } else app.store.settings[key] = val;
         saveStore2();
-        if ((key === "newPerDay" || key === "pickMode") && app.finished) startNext();
+        if ((key === "newPerDay" || key === "pickMode" || key === "collection") && app.finished) startNext();
         else render();
         return;
       }
@@ -3704,7 +5722,48 @@
         if (f) importProgressFile(f);
       }
     });
+    document.addEventListener("input", (e) => {
+      if (app.modal === "import" && app.importState && e.target && e.target.dataset && e.target.dataset.importField) {
+        const field2 = e.target.dataset.importField;
+        if (field2 === "title") app.importState.title = e.target.value;
+        else if (field2 === "setId") app.importState.setId = e.target.value;
+        return;
+      }
+      const ed = app.editor;
+      if (!ed || app.modal !== "editor") return;
+      const tgt = e.target;
+      const field = tgt && tgt.dataset ? tgt.dataset.editorField : null;
+      if (!field) return;
+      if (field === "comment") {
+        const cur = editorPath(ed).at(-1);
+        editorSetComment(ed, cur.id, tgt.value);
+        ed.dirty = true;
+        ed.saved = null;
+        editorRefreshValidationDom();
+      } else if (field === "prompt") {
+        editorSetComment(ed, ed.root.id, tgt.value);
+        ed.dirty = true;
+        ed.saved = null;
+        editorRefreshValidationDom();
+      } else if (field === "newSetId") {
+        ed.newSetId = tgt.value;
+      } else if (field === "newSetTitle") {
+        ed.newSetTitle = tgt.value;
+      }
+    });
     document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && app.modal === "editor") {
+        e.preventDefault();
+        closeEditor();
+        return;
+      }
+      if (e.key === "Escape" && app.modal === "import") {
+        e.preventDefault();
+        app.modal = null;
+        app.importState = null;
+        render();
+        return;
+      }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const tag = e.target && e.target.tagName;
       const role = e.target && e.target.dataset ? e.target.dataset.role : null;
@@ -3762,16 +5821,18 @@
     } catch (e) {
     }
   }
-  function boot() {
+  async function boot() {
     if (!appEl) return;
     if (!DATA || !Array.isArray(DATA.problems) || !DATA.problems.length) {
       appEl.innerHTML = `<div class="fatal"><h1>Tsumego</h1><p>Problem data not found. This repository ships without a puzzle collection. See \u201CProblem data\u201D in README.md, import a compatible SGF set into <code>problems/</code>, then reload.</p></div>`;
       return;
     }
-    PROBLEMS = DATA.problems.slice();
-    SGF = DATA.sgf;
-    PROBLEM_BY_ID.clear();
-    for (const p of PROBLEMS) PROBLEM_BY_ID.set(p.id, p);
+    try {
+      IMPORTED = await loadImportedCollections();
+    } catch (e) {
+      IMPORTED = [];
+    }
+    rebuildDataset();
     app.store = loadStore(window.localStorage, navigator.language);
     pruneUnknownProblems(app.store, (id) => PROBLEM_BY_ID.has(id));
     wireEvents();
@@ -3799,12 +5860,18 @@
           activeUserName: u.name,
           skipped: [...app.skipped],
           roundDone: [...app.roundDone],
+          importedCollections: IMPORTED.map((c) => ({ setId: c.setId, title: c.setTitle, count: (c.problems || []).length, profile: c.profile, tags: (c.taxonomy && c.taxonomy.tags || []).length })),
+          totalProblems: PROBLEMS.length,
           form: app.form,
           formNumber: app.form + 1,
           stats: stats()
         };
       },
       getStore: () => JSON.parse(JSON.stringify(app.store)),
+      getImportedCollection: (setId) => {
+        const c = IMPORTED.find((x) => x.setId === setId);
+        return c ? JSON.parse(JSON.stringify({ setId: c.setId, title: c.setTitle, profile: c.profile, taxonomy: c.taxonomy, problems: c.problems })) : null;
+      },
       getSession: () => app.session,
       pickNextId: () => nextCardId(),
       nextAnswer: () => {

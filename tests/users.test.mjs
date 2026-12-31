@@ -28,13 +28,18 @@ test('defaultStore: one local user with independent empty progress', () => {
   assert.equal(s.users[0].name, 'Player 1')
   assert.equal(s.activeUserId, s.users[0].id)
   assert.match(s.users[0].id, /^u-/)
-  assert.deepEqual(s.settings, { language: 'auto', view: 'crop' })
+  assert.deepEqual(s.settings, { language: 'auto', view: 'crop', theme: 'light' })
+  assert.equal(normalizeStore({ version: 2, users: [{ id: 'u1', name: 'A' }] }, 'en').settings.theme, 'light')
+  assert.equal(normalizeStore({ version: 2, users: [{ id: 'u1', name: 'A' }], settings: { theme: 'dark' } }, 'en').settings.theme, 'dark')
+  assert.equal(normalizeStore({ version: 2, users: [{ id: 'u1', name: 'A' }], settings: { theme: 'neon' } }, 'en').settings.theme, 'light')
+  assert.equal(normalizeStore({ version: 2, users: [{ id: 'u1', name: 'A' }], settings: { theme: 'medium' } }, 'en').settings.theme, 'medium')
   const p = s.progress[s.activeUserId]
   assert.deepEqual(p.cards, {})
   assert.deepEqual(p.daily, {})
   assert.deepEqual(p.history, [])
   assert.equal(p.prefs.newPerDay, 10)
   assert.equal(p.prefs.pickMode, 'sequence')
+  assert.equal(p.prefs.collection, 'all')
   assert.equal(p.stats.attempts, 0)
   assert.equal(defaultStore('zh-CN', NOW).users[0].name, '棋友 1')
 })
@@ -282,6 +287,10 @@ test('normalizeStore repairs v2 data: missing progress, invalid active user, dup
   assert.equal(normalizeStore({ version: 2, users: [{ id: 'u1', name: 'A' }], progress: { u1: {} } }, 'en').progress.u1.prefs.pickMode, 'sequence')
   assert.equal(normalizeStore({ version: 2, users: [{ id: 'u1', name: 'A' }], progress: { u1: { prefs: { pickMode: 'random' } } } }, 'en').progress.u1.prefs.pickMode, 'random')
   assert.equal(normalizeStore({ version: 2, users: [{ id: 'u1', name: 'A' }], progress: { u1: { prefs: { pickMode: 'nonsense' } } } }, 'en').progress.u1.prefs.pickMode, 'sequence')
+  // training collection: default all; a valid set id survives; junk falls back
+  assert.equal(normalizeStore({ version: 2, users: [{ id: 'u1', name: 'A' }], progress: { u1: {} } }, 'en').progress.u1.prefs.collection, 'all')
+  assert.equal(normalizeStore({ version: 2, users: [{ id: 'u1', name: 'A' }], progress: { u1: { prefs: { collection: 'ggg-hard' } } } }, 'en').progress.u1.prefs.collection, 'ggg-hard')
+  assert.equal(normalizeStore({ version: 2, users: [{ id: 'u1', name: 'A' }], progress: { u1: { prefs: { collection: 'bad set!' } } } }, 'en').progress.u1.prefs.collection, 'all')
 })
 
 test('backup round trip, legacy backup parsing, invalid data', () => {
