@@ -87,7 +87,7 @@ export function parseFinalScore(text) {
   throw new Error(`KataGo returned an invalid final score: ${raw}`)
 }
 
-/** Parse the `whiteOwnership` grid from `kata-raw-nn` (values 1 = White, 0 = Black). */
+/** Parse the `whiteOwnership` grid from `kata-raw-nn` (signed: +1 White, -1 Black). */
 export function parseOwnership(text, width, height) {
   const lines = String(text || '').split(/\r?\n/)
   const at = lines.findIndex((line) => line.trim() === 'whiteOwnership')
@@ -262,6 +262,31 @@ export class EngineService {
         throw err
       } finally {
         try { fs.rmSync(file, { force: true }) } catch (e) { /* ignore */ }
+      }
+    })
+  }
+
+  /** Start/reuse KataGo and ask its GTP name/version to confirm it really runs. */
+  test(body = {}) {
+    const cfg = normalizeEngineConfig(body)
+    const missing = missingEngineFiles(cfg)
+    if (missing.length) return Promise.reject(makeError(`KataGo is unavailable (${missing.join(', ')} missing)`, 503, 'engine-unavailable'))
+    return this._enqueue(async () => {
+      const engine = await this._ensure(cfg)
+      const transcript = []
+      try {
+        const name = await recordGtp(transcript, engine, 'name')
+        const version = await recordGtp(transcript, engine, 'version')
+        return {
+          ok: true,
+          name: String(name || '').trim(),
+          version: String(version || '').trim(),
+          gtpLog: transcript,
+        }
+      } catch (e) {
+        const err = (e && e.status) ? e : makeError(`KataGo test failed: ${e && e.message ? e.message : e}`, 502, 'engine-error')
+        err.gtpLog = transcript
+        throw err
       }
     })
   }

@@ -28,11 +28,22 @@ test('defaultStore: one local user with independent empty progress', () => {
   assert.equal(s.users[0].name, 'Player 1')
   assert.equal(s.activeUserId, s.users[0].id)
   assert.match(s.users[0].id, /^u-/)
-  assert.deepEqual(s.settings, { language: 'auto', view: 'crop', theme: 'light', engine: { ...DEFAULT_ENGINE_SETTINGS } })
+  assert.deepEqual(s.settings, { language: 'auto', view: 'crop', theme: 'light', showReport: true, virtualCollections: [], engine: { ...DEFAULT_ENGINE_SETTINGS } })
   assert.equal(normalizeStore({ version: 2, users: [{ id: 'u1', name: 'A' }] }, 'en').settings.theme, 'light')
   assert.equal(normalizeStore({ version: 2, users: [{ id: 'u1', name: 'A' }], settings: { theme: 'dark' } }, 'en').settings.theme, 'dark')
   assert.equal(normalizeStore({ version: 2, users: [{ id: 'u1', name: 'A' }], settings: { theme: 'neon' } }, 'en').settings.theme, 'light')
   assert.equal(normalizeStore({ version: 2, users: [{ id: 'u1', name: 'A' }], settings: { theme: 'medium' } }, 'en').settings.theme, 'medium')
+  assert.equal(normalizeStore({ version: 2, users: [{ id: 'u1', name: 'A' }], settings: { showReport: false } }, 'en').settings.showReport, false)
+  assert.equal(normalizeStore({ version: 2, users: [{ id: 'u1', name: 'A' }], settings: { showReport: 'no' } }, 'en').settings.showReport, true)
+  const virtual = normalizeStore({
+    version: 2, users: [{ id: 'u1', name: 'A' }],
+    settings: { virtualCollections: [
+      { id: 'virtual-ko', name: 'Ko themes', tags: ['ko', 'ko', '  '], match: 'all' },
+      { id: 'bad id', name: 'Broken', tags: ['ko'] },
+      { id: 'virtual-empty', name: 'Empty', tags: [] },
+    ] },
+  }, 'en').settings.virtualCollections
+  assert.deepEqual(virtual, [{ id: 'virtual-ko', name: 'Ko themes', tags: ['ko'], match: 'all' }])
   const p = s.progress[s.activeUserId]
   assert.deepEqual(p.cards, {})
   assert.deepEqual(p.daily, {})

@@ -32,9 +32,9 @@ export const DEFAULT_ENGINE_SETTINGS = Object.freeze({
   config: 'C:/katago/katago_v1.19_cuda/default_gtp.cfg',
   maxVisits: 100,
 })
-export const DEFAULT_GLOBAL_SETTINGS = Object.freeze({ language: 'auto', view: 'crop', theme: 'light', engine: DEFAULT_ENGINE_SETTINGS })
+export const DEFAULT_GLOBAL_SETTINGS = Object.freeze({ language: 'auto', view: 'crop', theme: 'light', showReport: true, virtualCollections: [], engine: DEFAULT_ENGINE_SETTINGS })
 export function defaultGlobalSettings() {
-  return { language: 'auto', view: 'crop', theme: 'light', engine: { ...DEFAULT_ENGINE_SETTINGS } }
+  return { language: 'auto', view: 'crop', theme: 'light', showReport: true, virtualCollections: [], engine: { ...DEFAULT_ENGINE_SETTINGS } }
 }
 const RATINGS = ['again', 'hard', 'good', 'easy']
 const MAX_HISTORY = 500
@@ -234,6 +234,30 @@ function sanitizeProgress(p) {
   }
 }
 
+function sanitizeVirtualCollections(input) {
+  if (!Array.isArray(input)) return []
+  const out = []
+  const seen = new Set()
+  for (const v of input) {
+    if (!isObj(v)) continue
+    const id = typeof v.id === 'string' ? v.id.trim() : ''
+    const name = typeof v.name === 'string' ? v.name.replace(/\s+/g, ' ').trim().slice(0, 60) : ''
+    if (!/^virtual-[a-z0-9-]{1,60}$/i.test(id) || seen.has(id) || !name) continue
+    const tags = []
+    for (const tag of Array.isArray(v.tags) ? v.tags : []) {
+      if (typeof tag !== 'string') continue
+      const clean = tag.trim().slice(0, 128)
+      if (clean && !tags.includes(clean)) tags.push(clean)
+      if (tags.length >= 200) break
+    }
+    if (!tags.length) continue
+    seen.add(id)
+    out.push({ id, name, tags, match: v.match === 'all' ? 'all' : 'any' })
+    if (out.length >= 100) break
+  }
+  return out
+}
+
 function sanitizeGlobalSettings(gs) {
   const s = isObj(gs) ? gs : {}
   const e = isObj(s.engine) ? s.engine : {}
@@ -243,6 +267,8 @@ function sanitizeGlobalSettings(gs) {
     language: ['auto', 'zh', 'en'].includes(s.language) ? s.language : 'auto',
     view: ['crop', 'full'].includes(s.view) ? s.view : 'crop',
     theme: ['light', 'medium', 'dark'].includes(s.theme) ? s.theme : 'light',
+    showReport: s.showReport !== false,
+    virtualCollections: sanitizeVirtualCollections(s.virtualCollections),
     engine: {
       enabled: e.enabled === true,
       path: path(e.path, DEFAULT_ENGINE_SETTINGS.path),

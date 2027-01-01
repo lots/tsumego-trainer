@@ -39,7 +39,7 @@ my-collection/
   "name": "Go Game Guru Weekly Go Problems",
   "bundleVersion": "sha256:…",
   "exportedAt": "2026-12-31T…Z",
-  "generator": { "app": "Tsumego Trainer", "version": "0.3.5", "tool": "tools/export-collection.mjs" },
+  "generator": { "app": "Tsumego Trainer", "version": "0.3.13", "tool": "tools/export-collection.mjs" },
   "collections": [
     { "id": "ggg-easy", "title": "Go Game Guru · Easy", "count": 140, "difficulty": "easy" },
     { "id": "ggg-intermediate", "title": "Go Game Guru · Intermediate", "count": 140, "difficulty": "intermediate" },
@@ -117,7 +117,7 @@ are needed for this format.
   "format": "tsumego.progress",
   "formatVersion": 1,
   "exportedAt": "2026-12-31T…Z",
-  "creator": { "app": "Tsumego Trainer", "version": "0.3.5" },
+  "creator": { "app": "Tsumego Trainer", "version": "0.3.13" },
   "collection": { "id": "ggg-weekly-420", "bundleVersion": "sha256:…" },
   "profiles": [
     {

@@ -62,6 +62,9 @@ const app = {
   renamingId: null,
   userError: null, // i18n key, shown in the users modal
   userErrorScope: 'new', // 'new' | 'rename'
+  virtualDraft: null, // { id, name, tags, match } while editing a virtual collection
+  virtualError: '', // validation/error text in the virtual-collection modal
+  virtualSearch: '', // tag filter in the virtual-collection modal
   editor: null, // author-mode state + UI fields, see openEditor()
   editorGeom: null,
   editorBoard: null,
@@ -69,6 +72,9 @@ const app = {
   engineThinking: false, // a KataGo genmove request is pending
   engineRequestToken: null, // invalidates late engine replies after undo/next/new game
   engineStatus: { state: 'idle', detail: '' }, // Settings availability display
+  engineChecking: false, // enabling/testing KataGo is in progress
+  engineEnableError: '', // shown under the KataGo toggle/test button
+  engineTestMessage: '', // success message after the explicit test
   engineStatusTimer: null,
   engineStatusToken: null,
 }
@@ -90,27 +96,107 @@ function problemSetGroups() {
   }
   return [...map.values()]
 }
+function virtualCollections() {
+  const list = app.store && app.store.settings ? app.store.settings.virtualCollections : null
+  return Array.isArray(list) ? list : []
+}
+function virtualCollectionById(id) {
+  return virtualCollections().find((v) => v.id === id) || null
+}
+function problemFilterTagIds(p) {
+  const ids = new Set(Array.isArray(p.tags) ? p.tags.filter((tag) => typeof tag === 'string' && tag) : [])
+  if (p.toPlay === 'B' || p.toPlay === 'W') ids.add(p.toPlay === 'B' ? 'side-black' : 'side-white')
+  const difficulty = String(p.difficulty || '').toLowerCase()
+  if (['easy', 'intermediate', 'hard'].includes(difficulty)) ids.add('difficulty-' + difficulty)
+  return [...ids]
+}
+function virtualCollectionMatches(vc, p) {
+  const selected = Array.isArray(vc && vc.tags) ? vc.tags : []
+  if (!selected.length) return false
+  const tags = problemFilterTagIds(p)
+  return vc.match === 'all'
+    ? selected.every((tag) => tags.includes(tag))
+    : selected.some((tag) => tags.includes(tag))
+}
+function virtualCollectionProblems(vc) {
+  return PROBLEMS.filter((p) => virtualCollectionMatches(vc, p))
+}
+function tagLabelFromDef(def, language) {
+  if (!def) return ''
+  const l = def.labels
+  if (typeof l === 'string') return l
+  if (l && typeof l === 'object') return l[language] || l.en || l.zh || ''
+  if (def.label) return String(def.label)
+  return ''
+}
+function virtualTagCatalog() {
+  const language = lang() === 'zh' ? 'zh' : 'en'
+  const defs = new Map()
+  for (const collection of IMPORTED) {
+    for (const tag of ((collection.taxonomy && collection.taxonomy.tags) || [])) {
+      if (!tag || !tag.id || defs.has(tag.id)) continue
+      defs.set(tag.id, { id: tag.id, label: tagLabelFromDef(tag, language) || tag.id, facet: tag.facet || 'other', count: 0 })
+    }
+  }
+  const synthetic = [
+    ['side-black', 'side', t('blackToPlay')],
+    ['side-white', 'side', t('whiteToPlay')],
+    ['difficulty-easy', 'difficulty', t('difficultyEasy')],
+    ['difficulty-intermediate', 'difficulty', t('difficultyIntermediate')],
+    ['difficulty-hard', 'difficulty', t('difficultyHard')],
+  ]
+  for (const [id, facet, label] of synthetic) {
+    if (!defs.has(id)) defs.set(id, { id, facet, label, count: 0 })
+  }
+  for (const p of PROBLEMS) {
+    for (const id of problemFilterTagIds(p)) {
+      let def = defs.get(id)
+      if (!def) { def = { id, label: id, facet: 'other', count: 0 }; defs.set(id, def) }
+      def.count += 1
+    }
+  }
+  const order = { theme: 0, goal: 1, difficulty: 2, level: 3, side: 4, annotation: 5, other: 6 }
+  return [...defs.values()]
+    .filter((def) => def.count > 0)
+    .sort((a, b) => (order[a.facet] ?? 9) - (order[b.facet] ?? 9) || a.label.localeCompare(b.label))
+}
+function virtualFacetLabel(facet) {
+  const key = { theme: 'virtualFacetTheme', goal: 'virtualFacetGoal', difficulty: 'virtualFacetDifficulty', level: 'virtualFacetLevel', side: 'virtualFacetSide', annotation: 'virtualFacetAnnotation' }[facet] || 'virtualFacetOther'
+  return t(key)
+}
+function virtualCriteriaText(vc) {
+  const map = new Map(virtualTagCatalog().map((tag) => [tag.id, tag.label]))
+  const labels = (vc && vc.tags ? vc.tags : []).map((id) => map.get(id) || id)
+  if (!labels.length) return ''
+  return t(vc.match === 'all' ? 'virtualCriteriaAll' : 'virtualCriteriaAny', { tags: labels.join(', ') })
+}
 /** The set selected for training, or null for the whole bank ("all"). */
 function activeCollection() {
   const id = prog() && prog().prefs ? prog().prefs.collection : 'all'
   if (!id || id === 'all') return null
-  return PROBLEMS.some((p) => p.set === id) ? id : null
+  return PROBLEMS.some((p) => p.set === id) || virtualCollectionById(id) ? id : null
 }
 function scopedProblems() {
   const id = activeCollection()
-  return id ? PROBLEMS.filter((p) => p.set === id) : PROBLEMS
+  if (!id) return PROBLEMS
+  const vc = virtualCollectionById(id)
+  return vc ? virtualCollectionProblems(vc) : PROBLEMS.filter((p) => p.set === id)
 }
 function activeCollectionTitle() {
   const id = activeCollection()
   if (!id) return t('allCollections')
+  const vc = virtualCollectionById(id)
+  if (vc) return vc.name
   const g = problemSetGroups().find((x) => x.id === id)
   return g ? g.title : id
 }
 function collectionOptionsHtml(selected = activeCollection() || 'all') {
-  const value = selected === 'all' || problemSetGroups().some((g) => g.id === selected) ? selected : 'all'
+  const realGroups = problemSetGroups()
+  const value = selected === 'all' || realGroups.some((g) => g.id === selected) || virtualCollections().some((v) => v.id === selected) ? selected : 'all'
   return [
     `<option value="all"${value === 'all' ? ' selected' : ''}>${esc(t('allCollections'))}</option>`,
-    ...problemSetGroups().map((g) => `<option value="${esc(g.id)}"${value === g.id ? ' selected' : ''}>${esc(g.title)} (${g.count})</option>`),
+    ...realGroups.map((g) => `<option value="${esc(g.id)}"${value === g.id ? ' selected' : ''}>${esc(g.title)} (${g.count})</option>`),
+    ...virtualCollections().map((v) => `<option value="${esc(v.id)}"${value === v.id ? ' selected' : ''}>${esc(v.name)} (${virtualCollectionProblems(v).length})</option>`),
   ].join('')
 }
 function engineSettings() {
@@ -142,31 +228,108 @@ function updateEngineStatusDom() {
   el.textContent = engineStatusText()
   el.dataset.state = (app.engineStatus && app.engineStatus.state) || 'idle'
 }
-async function checkEngineStatus() {
-  const token = {}
-  app.engineStatusToken = token
-  app.engineStatus = { state: 'checking', detail: '' }
-  updateEngineStatusDom()
+function engineBadgeInfo() {
+  const st = app.engineStatus || { state: 'idle', detail: '' }
+  if (st.state === 'unavailable') {
+    return {
+      cls: ' is-unavailable',
+      text: t('engineOnBadgeUnavailable'),
+      title: t('engineOnBadgeUnavailableTitle'),
+    }
+  }
+  if (st.state === 'available') {
+    return { cls: '', text: t('engineOnBadge'), title: t('engineOnBadgeTitle') }
+  }
+  return {
+    cls: ' is-checking',
+    text: t('engineOnBadgeChecking'),
+    title: t('engineOnBadgeCheckingTitle'),
+  }
+}
+function updateEngineBadgeDom() {
+  const el = document.querySelector('[data-engine-badge]')
+  if (!el) return
+  const info = engineBadgeInfo()
+  el.className = 'engine-on-badge' + info.cls
+  el.title = info.title
+  el.setAttribute('aria-label', info.title)
+  el.innerHTML = esc(info.text)
+}
+async function fetchEngineStatus() {
   try {
     const r = await fetch('__engine/status', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...engineRequestConfig(), enabled: engineEnabled() }),
     })
     const body = await r.json().catch(() => null)
-    if (app.engineStatusToken !== token) return
     if (r.ok && body && body.ok) {
-      if (body.available) app.engineStatus = { state: 'available', detail: '' }
-      else app.engineStatus = {
+      if (body.available) return { state: 'available', detail: '' }
+      return {
         state: 'unavailable',
         detail: (body.missing && body.missing.length ? body.missing.join(', ') : body.error) || '',
       }
-    } else {
-      app.engineStatus = { state: 'unavailable', detail: (body && body.error) || `HTTP ${r.status}` }
     }
+    return { state: 'unavailable', detail: (body && body.error) || `HTTP ${r.status}` }
   } catch (e) {
-    if (app.engineStatusToken === token) app.engineStatus = { state: 'unavailable', detail: t('engineNotDetected') }
+    return { state: 'unavailable', detail: t('engineNotDetected') }
   }
+}
+async function checkEngineStatus() {
+  if (app.engineChecking) return
+  const token = {}
+  app.engineStatusToken = token
+  app.engineStatus = { state: 'checking', detail: '' }
   updateEngineStatusDom()
+  updateEngineBadgeDom()
+  const result = await fetchEngineStatus()
+  if (app.engineStatusToken !== token) return
+  app.engineStatus = result
+  updateEngineStatusDom()
+  updateEngineBadgeDom()
+}
+async function enableEngineAfterCheck() {
+  if (app.engineChecking) return
+  app.engineChecking = true
+  app.engineEnableError = ''
+  app.engineTestMessage = ''
+  const token = {}
+  app.engineStatusToken = token
+  app.engineStatus = { state: 'checking', detail: '' }
+  render()
+  const result = await fetchEngineStatus()
+  if (app.engineStatusToken !== token) { app.engineChecking = false; return }
+  app.engineStatus = result
+  app.engineChecking = false
+  if (result.state !== 'available') {
+    app.store.settings.engine.enabled = false
+    app.engineEnableError = t('engineEnableFail', { msg: result.detail || t('engineNotDetected') })
+    saveStore()
+    render()
+    return
+  }
+  app.store.settings.engine.enabled = true
+  app.engineEnableError = ''
+  saveStore()
+  render()
+}
+async function testEngine() {
+  if (app.engineChecking) return
+  app.engineChecking = true
+  app.engineEnableError = ''
+  app.engineTestMessage = ''
+  app.engineStatus = { state: 'checking', detail: '' }
+  render()
+  try {
+    const result = await postEngineJson('__engine/test', engineRequestConfig())
+    app.engineStatus = { state: 'available', detail: '' }
+    app.engineTestMessage = t('engineTestOk', { name: result.name || 'KataGo', version: result.version || '' })
+  } catch (e) {
+    const message = String((e && e.message) || e || '')
+    app.engineStatus = { state: 'unavailable', detail: message }
+    app.engineEnableError = t('engineTestFail', { msg: message })
+  }
+  app.engineChecking = false
+  render()
 }
 function scheduleEngineStatusCheck(delay = 500) {
   clearTimeout(app.engineStatusTimer)
@@ -655,6 +818,9 @@ function runEngineMoveRequest({ s, geom, snapshot, payload, engineColor, fallbac
   const token = beginEngineWait('engineThinking')
   postEngineJson('__engine/move', { ...engineRequestConfig(), ...payload, color: engineColor }).then((result) => {
     if (app.engineRequestToken !== token || app.session !== s) return
+    app.engineStatus = { state: 'available', detail: '' }
+    updateEngineStatusDom()
+    updateEngineBadgeDom()
     setGtpLog(s, result.gtpLog)
     if (result.resign) {
       app.engineRequestToken = null
@@ -663,7 +829,7 @@ function runEngineMoveRequest({ s, geom, snapshot, payload, engineColor, fallbac
       app.feedback = null
       app.hint = null
       app.wrongGuess = null
-      render()
+      requestEngineOwnership(s, geom)
       return
     }
     app.engineRequestToken = null
@@ -701,12 +867,18 @@ function runEngineMoveRequest({ s, geom, snapshot, payload, engineColor, fallbac
     const message = String((err && err.message) || err || '')
     s.restoreTurnSnapshot(snapshot)
     setGtpLog(s, err && err.gtpLog)
+    app.engineStatus = { state: 'unavailable', detail: message }
+    updateEngineStatusDom()
+    updateEngineBadgeDom()
     if (s.engineActive) {
       app.feedback = { kind: 'engineError', message }
       render()
       return
     }
-    if (typeof fallback === 'function') fallback(message)
+    if (typeof fallback === 'function') {
+      fallback(message)
+      showToast(t('engineFallbackNotice', { msg: message }))
+    }
     else {
       app.feedback = { kind: 'engineError', message }
       render()
@@ -758,7 +930,7 @@ function removeDeadStonesFromScore(s, geom, ownership) {
       const ly = dy - geom.y0
       if (lx < 0 || ly < 0 || ly >= ownership.length || lx >= ownership[ly].length) continue
       const white = ownership[ly][lx]
-      if ((sign === 1 && white > 0.5) || (sign === -1 && white < 0.5)) points.push({ x, y })
+      if ((sign === 1 && white > 0.5) || (sign === -1 && white < -0.5)) points.push({ x, y })
     }
   }
   return s.removeDeadStones(points)
@@ -777,6 +949,9 @@ function requestEngineScore(s, geom, snapshot) {
   const token = beginEngineWait('engineScoring')
   postEngineJson('__engine/score', { ...engineRequestConfig(), ...payload }).then((result) => {
     if (app.engineRequestToken !== token || app.session !== s) return
+    app.engineStatus = { state: 'available', detail: '' }
+    updateEngineStatusDom()
+    updateEngineBadgeDom()
     app.engineRequestToken = null
     app.engineThinking = false
     setGtpLog(s, result.gtpLog)
@@ -803,7 +978,40 @@ function requestEngineScore(s, geom, snapshot) {
     app.engineThinking = false
     if (snapshot) s.restoreTurnSnapshot(snapshot)
     setGtpLog(s, err && err.gtpLog)
+    app.engineStatus = { state: 'unavailable', detail: String((err && err.message) || err || '') }
+    updateEngineStatusDom()
+    updateEngineBadgeDom()
     app.feedback = { kind: 'engineError', message: String((err && err.message) || err || '') }
+    render()
+  })
+}
+
+/** After resignation the winner is already decided, but still fetch ownership to clear dead stones. */
+function requestEngineOwnership(s, geom) {
+  if (!s || !s.engineGameOver) { render(); return }
+  let payload
+  try {
+    payload = buildEnginePosition(s, geom)
+  } catch (e) {
+    render()
+    return
+  }
+  const token = {}
+  app.engineRequestToken = token
+  app.engineThinking = true
+  render()
+  postEngineJson('__engine/score', { ...engineRequestConfig(), ...payload }).then((result) => {
+    if (app.engineRequestToken !== token || app.session !== s) return
+    app.engineRequestToken = null
+    app.engineThinking = false
+    setGtpLog(s, result.gtpLog)
+    removeDeadStonesFromScore(s, geom, result.ownership)
+    render()
+  }).catch((err) => {
+    if (app.engineRequestToken !== token || app.session !== s) return
+    app.engineRequestToken = null
+    app.engineThinking = false
+    setGtpLog(s, err && err.gtpLog)
     render()
   })
 }
@@ -844,7 +1052,7 @@ function doResign() {
   app.feedback = null
   app.hint = null
   app.wrongGuess = null
-  render()
+  requestEngineOwnership(s, boardGeometry(s.puzzle, 'crop', app.form))
 }
 
 function handleBoardPoint(x, y) {
@@ -1065,7 +1273,10 @@ function renderTopbar() {
       <svg class="chev" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
     </button>
     <div class="top-actions">
-      ${engineEnabled() ? `<button type="button" class="engine-on-badge" data-action="open-settings" title="${esc(t('engineOnBadgeTitle'))}" aria-label="${esc(t('engineOnBadgeTitle'))}"><span class="engine-on-dot" aria-hidden="true"></span>${esc(t('engineOnBadge'))}</button>` : ''}
+      ${engineEnabled() ? (() => {
+        const info = engineBadgeInfo()
+        return `<button type="button" class="engine-on-badge${info.cls}" data-action="open-settings" data-engine-badge title="${esc(info.title)}" aria-label="${esc(info.title)}">${esc(info.text)}</button>`
+      })() : ''}
       <button class="btn ghost" data-action="open-deck" aria-label="${esc(t('library'))}">${icon('grid')}<span>${esc(t('library'))}</span></button>
       <button class="btn ghost" data-action="open-leaderboard" aria-label="${esc(t('leaderboard'))}">${icon('trophy')}<span>${esc(t('leaderboard'))}</span></button>
       <div class="view-switch lang-switch" role="group" aria-label="${esc(t('setLanguage'))}">
@@ -1151,6 +1362,10 @@ function renderFeedback(s, puzzle) {
     let title = t('engineDraw')
     if (r.winner === 'user') { kind = 'ok'; mark = '✓'; title = t('engineWin') }
     else if (r.winner === 'engine') { kind = 'bad'; mark = '✗'; title = t('engineLose') }
+    if (r.winner === 'engine') {
+      const color = r.winnerColor || (puzzle.toPlay === 'B' ? 'W' : 'B')
+      return card('bad', '✗', t(color === 'B' ? 'engineBlackWins' : 'engineWhiteWins'), '')
+    }
     let body = ''
     if (r.reason === 'passes') {
       body = t('engineBothPassed')
@@ -1282,9 +1497,37 @@ function buildInitialCropSgf(puzzle, geom, roles) {
   return sgfText + ')'
 }
 
+function reportTagLabels(raw) {
+  if (!raw) return []
+  const collection = IMPORTED.find((c) => c.setId === raw.set)
+  const defs = new Map((((collection || {}).taxonomy || {}).tags || []).map((tag) => [tag.id, tag]))
+  const ids = []
+  if (raw.primaryTag) ids.push(raw.primaryTag)
+  for (const id of raw.tags || []) if (id && !ids.includes(id)) ids.push(id)
+  const language = lang() === 'zh' ? 'zh' : 'en'
+  const labels = ids.map((id) => {
+    const def = defs.get(id)
+    let label = id
+    if (def) {
+      const l = def.labels
+      if (typeof l === 'string') label = l
+      else if (l && typeof l === 'object') label = l[language] || l.en || l.zh || id
+      else if (def.label) label = def.label
+    }
+    return { label: String(label), primary: id === raw.primaryTag }
+  })
+  if (!labels.length) {
+    const difficultyKey = { easy: 'difficultyEasy', intermediate: 'difficultyIntermediate', hard: 'difficultyHard' }[String(raw.difficulty || '').toLowerCase()]
+    if (difficultyKey) labels.push({ label: t(difficultyKey), primary: false })
+    if (raw.toPlay === 'B' || raw.toPlay === 'W') labels.push({ label: t(raw.toPlay === 'B' ? 'blackToPlay' : 'whiteToPlay'), primary: false })
+  }
+  return labels
+}
+
 function renderBoardReportCard() {
   const s = app.session
   if (!s || app.finished) return ''
+  if (app.store && app.store.settings && app.store.settings.showReport === false) return ''
   const puzzle = s.puzzle
   const roles = inferRoles(puzzle)
   const attackerLabel = roles.attacker ? t(roles.attacker === 'B' ? 'roleBlack' : 'roleWhite') : t('reportRoleUnclear')
@@ -1306,6 +1549,8 @@ function renderBoardReportCard() {
   }
   // …while the SGF is the puzzle's initial setup only (moves do not change it).
   const sgfText = buildInitialCropSgf(puzzle, geom, roles)
+  const rawProblem = PROBLEM_BY_ID.get(app.currentId)
+  const tags = reportTagLabels(rawProblem)
   return `<aside class="board-report" role="note" aria-label="${esc(t('reportBoard'))}">
     <div class="board-report-head">${esc(t('reportBoard'))}</div>
     <div class="board-report-row"><span>${esc(t('reportCropSize'))}</span><strong data-report="crop-size">${geom.cols} × ${geom.rows}</strong></div>
@@ -1317,6 +1562,12 @@ function renderBoardReportCard() {
     <div class="board-report-stones">
       <span class="board-report-stone"><i class="stone-dot b"></i>${esc(t('reportBlack'))} <strong data-report="black">${black}</strong></span>
       <span class="board-report-stone"><i class="stone-dot w"></i>${esc(t('reportWhite'))} <strong data-report="white">${white}</strong></span>
+    </div>
+    <div class="board-report-tags">
+      <span class="board-report-tags-label">${esc(t('reportTagsLabel'))}</span>
+      <span class="board-report-tag-list" data-report="tags">${tags.length
+        ? tags.map((tag) => `<span class="board-report-tag${tag.primary ? ' is-primary' : ''}">${esc(tag.label)}</span>`).join('')
+        : `<span class="board-report-tag is-empty">${esc(t('reportTagsNone'))}</span>`}</span>
     </div>
     <label class="board-report-sgf-label" for="board-report-sgf">${esc(t('reportSgfLabel'))}</label>
     <textarea class="board-report-sgf" id="board-report-sgf" data-report="sgf" readonly rows="4" spellcheck="false" autocomplete="off" wrap="soft">${esc(sgfText)}</textarea>
@@ -1395,6 +1646,7 @@ function renderSide() {
   }
   return `<aside class="side action-col">${fb}${answerCard}<div class="control-stack">${controls}</div>
     ${s.isSolved || s.engineActive || s.isWrongLine ? '' : `<p class="micro howto">${esc(t('shortcutsPlay'))}</p>`}
+    ${renderBoardReportCard()}
   </aside>`
 }
 
@@ -1766,6 +2018,111 @@ function renderEditorModal() {
   </div>`
 }
 
+function makeVirtualId() {
+  let id
+  do {
+    id = 'virtual-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7)
+  } while (virtualCollectionById(id))
+  return id
+}
+
+function openVirtualModal(id = null) {
+  const existing = id ? virtualCollectionById(id) : null
+  app.virtualDraft = existing
+    ? { id: existing.id, name: existing.name, tags: [...(existing.tags || [])], match: existing.match || 'any' }
+    : { id: null, name: '', tags: [], match: 'any' }
+  app.virtualError = ''
+  app.virtualSearch = ''
+  app.modal = 'virtual'
+  render()
+}
+
+function saveVirtualDraft() {
+  const d = app.virtualDraft
+  if (!d) return
+  const name = String(d.name || '').replace(/\s+/g, ' ').trim().slice(0, 60)
+  if (!name) { app.virtualError = t('virtualNeedName'); render(); return }
+  const tags = [...new Set((d.tags || []).filter((tag) => typeof tag === 'string' && tag))]
+  if (!tags.length) { app.virtualError = t('virtualNeedTag'); render(); return }
+  if (virtualCollections().some((v) => v.id !== d.id && v.name.toLowerCase() === name.toLowerCase())) {
+    app.virtualError = t('virtualNameDup')
+    render()
+    return
+  }
+  const existing = d.id ? virtualCollectionById(d.id) : null
+  let vc
+  if (existing) {
+    existing.name = name
+    existing.tags = tags
+    existing.match = d.match === 'all' ? 'all' : 'any'
+    vc = existing
+  } else {
+    vc = { id: makeVirtualId(), name, tags, match: d.match === 'all' ? 'all' : 'any' }
+    app.store.settings.virtualCollections = [...virtualCollections(), vc]
+  }
+  saveStore()
+  app.virtualDraft = null
+  app.virtualError = ''
+  app.virtualSearch = ''
+  app.modal = 'deck'
+  app.deckSet = vc.id
+  render()
+}
+
+function deleteVirtualCollection(id) {
+  const vc = virtualCollectionById(id)
+  if (!vc) return
+  if (!window.confirm(t('deleteVirtualConfirm', { name: vc.name }))) return
+  app.store.settings.virtualCollections = virtualCollections().filter((v) => v.id !== id)
+  for (const p of Object.values(app.store.progress || {})) {
+    if (p && p.prefs && p.prefs.collection === id) p.prefs.collection = 'all'
+  }
+  saveStore()
+  if (app.deckSet === id) app.deckSet = null
+  showToast(t('virtualDeleted'))
+  render()
+}
+
+function renderVirtualModal() {
+  const d = app.virtualDraft || { id: null, name: '', tags: [], match: 'any' }
+  const selected = new Set(d.tags || [])
+  const query = String(app.virtualSearch || '').trim().toLowerCase()
+  const catalog = virtualTagCatalog()
+  const visible = catalog.filter((tag) => !query || tag.label.toLowerCase().includes(query) || tag.id.toLowerCase().includes(query))
+  const groups = []
+  for (const tag of visible) {
+    let g = groups[groups.length - 1]
+    if (!g || g.facet !== tag.facet) { g = { facet: tag.facet, tags: [] }; groups.push(g) }
+    g.tags.push(tag)
+  }
+  const count = virtualCollectionProblems({ tags: d.tags || [], match: d.match || 'any' }).length
+  const groupHtml = groups.length ? groups.map((g) => `<div class="virtual-tag-group">
+      <div class="virtual-tag-facet">${esc(virtualFacetLabel(g.facet))}</div>
+      <div class="virtual-tag-list">${g.tags.map((tag) => `<button type="button" class="virtual-tag-chip${selected.has(tag.id) ? ' is-selected' : ''}" data-action="virtual-toggle-tag" data-tag="${esc(tag.id)}" data-virtual-tag-label="${esc((tag.label + ' ' + tag.id).toLowerCase())}" aria-pressed="${selected.has(tag.id)}">${esc(tag.label)} <span>${tag.count}</span></button>`).join('')}</div>
+    </div>`).join('') : `<p class="micro">${esc(t('virtualNoTags'))}</p>`
+  return `<div class="overlay" data-action="backdrop">
+    <div class="modal virtual-modal" role="dialog" aria-modal="true" aria-label="${esc(t(d.id ? 'virtualEditTitle' : 'virtualNewTitle'))}">
+      <div class="modal-head">
+        <div><h2>${esc(t(d.id ? 'virtualEditTitle' : 'virtualNewTitle'))}</h2><p class="modal-sub">${esc(t('virtualModalSub'))}</p></div>
+        <button class="icon-btn" data-action="virtual-cancel" aria-label="${esc(t('close'))}">✕</button>
+      </div>
+      <div class="form-row"><label for="virtual-name">${esc(t('virtualName'))}</label><input id="virtual-name" class="text-input" data-role="virtual-name" maxlength="60" value="${esc(d.name || '')}" placeholder="${esc(t('virtualNamePh'))}" autocomplete="off"></div>
+      <div class="form-row"><label>${esc(t('virtualMatchLabel'))}</label><div class="view-switch" role="group" aria-label="${esc(t('virtualMatchLabel'))}">
+        <button type="button" class="view-option${d.match !== 'all' ? ' is-active' : ''}" data-action="virtual-match" data-match="any" aria-pressed="${d.match !== 'all'}">${esc(t('virtualMatchAny'))}</button>
+        <button type="button" class="view-option${d.match === 'all' ? ' is-active' : ''}" data-action="virtual-match" data-match="all" aria-pressed="${d.match === 'all'}">${esc(t('virtualMatchAll'))}</button>
+      </div></div>
+      <p class="micro virtual-preview" data-virtual-preview>${esc(t('virtualPreview', { n: count }))}</p>
+      ${app.virtualError ? `<p class="form-error" data-virtual-error>${esc(app.virtualError)}</p>` : ''}
+      <input class="text-input virtual-search" data-role="virtual-search" value="${esc(app.virtualSearch || '')}" placeholder="${esc(t('virtualSearchPh'))}" aria-label="${esc(t('virtualSearchPh'))}" autocomplete="off">
+      <div class="virtual-tag-groups">${groupHtml}<p class="micro" data-virtual-no-match${groups.length ? ' hidden' : ''}>${esc(t('virtualNoTags'))}</p></div>
+      <div class="modal-foot">
+        <button class="btn text" data-action="virtual-cancel">${esc(t('cancel'))}</button>
+        <button class="btn solid" data-action="virtual-save">${esc(t(d.id ? 'virtualSaveEdit' : 'virtualSaveNew'))}</button>
+      </div>
+    </div>
+  </div>`
+}
+
 function renderDeckModal() {
   const ts = now()
   const cards = prog().cards
@@ -1778,6 +2135,9 @@ function renderDeckModal() {
       groups.push(g)
     }
     g.items.push(p)
+  }
+  for (const vc of virtualCollections()) {
+    groups.push({ set: vc.id, id: vc.id, title: vc.name, items: virtualCollectionProblems(vc), virtual: vc })
   }
   const cellFor = (p) => {
     const c = cards[p.id]
@@ -1795,6 +2155,7 @@ function renderDeckModal() {
   </div>`
   const newButton = `<button type="button" class="btn soft small" data-action="open-editor">＋ ${esc(t('editorNew'))}</button>`
   const importButton = `<button type="button" class="btn soft small" data-action="open-import">${esc(t('importCollection'))}</button>`
+  const virtualButton = `<button type="button" class="btn soft small" data-action="open-virtual">＋ ${esc(t('virtualNew'))}</button>`
   const closeButton = `<button type="button" class="icon-btn" data-action="close-modal" aria-label="${esc(t('close'))}">✕</button>`
   const legend = `<div class="deck-legend">
     <span><i class="lg new"></i>${esc(t('deckLegendNew'))}</span>
@@ -1809,18 +2170,21 @@ function renderDeckModal() {
     const done = viewGroup.items.filter((p) => cards[p.id]).length
     const isActive = active === viewGroup.id
     const isImported = IMPORTED.some((c) => c.setId === viewGroup.id)
+    const isVirtual = !!viewGroup.virtual
     return `<div class="overlay" data-action="backdrop">
       <div class="modal deck-modal" role="dialog" aria-modal="true" aria-label="${esc(t('deckTitle'))}">
         <div class="modal-head">
           <div>
             <button type="button" class="btn link small deck-back" data-action="deck-collections">← ${esc(t('deckBack'))}</button>
             <h2>${esc(viewGroup.title)}</h2>
-            <p class="modal-sub">${esc(t('deckSetMeta', { done, total: viewGroup.items.length }))}</p>
+            <p class="modal-sub">${esc(t('deckSetMeta', { done, total: viewGroup.items.length }))}${isVirtual ? ` · ${esc(t('virtualBadge'))}` : ''}</p>
+            ${isVirtual ? `<p class="micro virtual-criteria">${esc(virtualCriteriaText(viewGroup.virtual))}</p>` : ''}
           </div>
           <div class="modal-head-actions">
             <button type="button" class="btn soft small deck-train-btn${isActive ? ' is-on' : ''}" data-action="train-set" data-set="${esc(viewGroup.id)}" aria-pressed="${isActive}">${isActive ? '✓ ' : ''}${esc(isActive ? t('training') : t('trainSet'))}</button>
-            ${isImported ? `<button type="button" class="btn danger-ghost small" data-action="delete-imported" data-set="${esc(viewGroup.id)}">${esc(t('removeCollection'))}</button>` : ''}
+            ${isVirtual ? `<button type="button" class="btn soft small" data-action="edit-virtual" data-id="${esc(viewGroup.id)}">${icon('pencil', 16)} ${esc(t('editVirtual'))}</button><button type="button" class="btn danger-ghost small" data-action="delete-virtual" data-id="${esc(viewGroup.id)}">${esc(t('removeCollection'))}</button>` : isImported ? `<button type="button" class="btn danger-ghost small" data-action="delete-imported" data-set="${esc(viewGroup.id)}">${esc(t('removeCollection'))}</button>` : ''}
             ${importButton}
+            ${virtualButton}
             ${newButton}
             ${closeButton}
           </div>
@@ -1840,22 +2204,23 @@ function renderDeckModal() {
     const done = g.items.filter((p) => cards[p.id]).length
     const isActive = active === g.id
     const isImported = IMPORTED.some((c) => c.setId === g.id)
+    const isVirtual = !!g.virtual
     return `<div class="collection-row-wrap">
       <button type="button" class="collection-row${isActive ? ' is-active' : ''}" data-action="open-collection" data-set="${esc(g.id)}">
       <span class="collection-row-body">
         <span class="collection-row-title">${esc(g.title)}</span>
-        <span class="collection-row-meta">${esc(t('deckSetMeta', { done, total: g.items.length }))}</span>
+        <span class="collection-row-meta">${esc(t('deckSetMeta', { done, total: g.items.length }))}${isVirtual ? ` · ${esc(t('virtualBadge'))}` : ''}</span>
       </span>
       <span class="collection-row-side">${isActive ? `<span class="collection-row-badge">✓ ${esc(t('training'))}</span>` : ''}<span class="collection-row-arrow" aria-hidden="true">→</span></span>
       </button>
-      ${isImported ? `<button type="button" class="icon-btn danger collection-remove" data-action="delete-imported" data-set="${esc(g.id)}" title="${esc(t('removeCollection'))}" aria-label="${esc(t('removeCollection') + ': ' + g.title)}">✕</button>` : ''}
+      ${isVirtual ? `<button type="button" class="icon-btn" data-action="edit-virtual" data-id="${esc(g.id)}" title="${esc(t('editVirtual'))}" aria-label="${esc(t('editVirtual') + ': ' + g.title)}">${icon('pencil', 16)}</button><button type="button" class="icon-btn danger collection-remove" data-action="delete-virtual" data-id="${esc(g.id)}" title="${esc(t('removeCollection'))}" aria-label="${esc(t('removeCollection') + ': ' + g.title)}">✕</button>` : isImported ? `<button type="button" class="icon-btn danger collection-remove" data-action="delete-imported" data-set="${esc(g.id)}" title="${esc(t('removeCollection'))}" aria-label="${esc(t('removeCollection') + ': ' + g.title)}">✕</button>` : ''}
     </div>`
   }).join('')
   return `<div class="overlay" data-action="backdrop">
     <div class="modal deck-modal" role="dialog" aria-modal="true" aria-label="${esc(t('deckTitle'))}">
       <div class="modal-head">
         <div><h2>${esc(t('deckTitle'))}</h2><p class="modal-sub">${esc(t('deckPickCollection', { n: groups.length, total: PROBLEMS.length }))}</p></div>
-        <div class="modal-head-actions">${importButton}${newButton}${closeButton}</div>
+        <div class="modal-head-actions">${importButton}${virtualButton}${newButton}${closeButton}</div>
       </div>
       ${scopeRow}
       <div class="deck-collections">${rows}</div>
@@ -1924,6 +2289,28 @@ function renderImportModal() {
         <button type="button" class="btn ghost" data-action="close-modal">${esc(t('cancel'))}</button>
         <button type="button" class="btn solid" data-action="import-run" ${canImport && !st.busy ? '' : 'disabled'}>${esc(t('importRun', { n: stats ? stats.accepted : 0 }))}</button>
       </div>
+    </div>
+  </div>`
+}
+
+function renderChooseUserModal() {
+  const ts = now()
+  const rows = app.store.users.map((u) => {
+    const perf = performanceSummary(app.store.progress[u.id], ts)
+    const isActive = u.id === app.store.activeUserId
+    return `<button type="button" class="user-row choose-user-row${isActive ? ' is-active' : ''}" data-action="choose-user" data-id="${esc(u.id)}" data-user-id="${esc(u.id)}">
+      <span class="avatar" style="background:${esc(u.color)}">${esc(initialOf(u.name))}</span>
+      <span class="user-info">
+        <span class="user-name-line"><span class="user-row-name">${esc(u.name)}</span>${isActive ? `<span class="you-badge">${esc(t('currentUser'))}</span>` : ''}</span>
+        <span class="user-perf"><span>${esc(t('perfAttempts'))} ${perf.attempts}</span><span>${esc(t('perfCleanRate'))} ${esc(fmtPercent(perf.cleanRate))}</span></span>
+      </span>
+      <span class="btn soft small">${esc(t('chooseUserStart'))} →</span>
+    </button>`
+  }).join('')
+  return `<div class="overlay" data-action="backdrop">
+    <div class="modal choose-user-modal" role="dialog" aria-modal="true" aria-label="${esc(t('chooseUserTitle'))}">
+      <div class="modal-head"><div><h2>${esc(t('chooseUserTitle'))}</h2><p class="modal-sub">${esc(t('chooseUserSub'))}</p></div></div>
+      <div class="user-list">${rows}</div>
     </div>
   </div>`
 }
@@ -2122,16 +2509,21 @@ function renderSettingsModal() {
       <p class="micro">${esc(t('setViewHint'))}</p>
       <div class="form-row"><label for="set-theme">${esc(t('setTheme'))}</label><select id="set-theme" data-setting="theme">${themeOpts}</select></div>
       <p class="micro">${esc(t('setThemeHint'))}</p>
+      <div class="form-row"><label for="set-report-on">${esc(t('setShowReport'))}</label><label class="engine-toggle"><input type="checkbox" id="set-report-on" data-setting="showReport"${s.showReport !== false ? ' checked' : ''}><span>${esc(s.showReport !== false ? t('engineOn') : t('engineOff'))}</span></label></div>
+      <p class="micro">${esc(t('setShowReportHint'))}</p>
       <hr class="sep">
       <h3>${esc(t('engineSection'))}</h3>
-      <div class="form-row"><label for="set-engine-on">${esc(t('engineEnable'))}</label><label class="engine-toggle"><input type="checkbox" id="set-engine-on" data-setting="engineEnabled"${eng.enabled ? ' checked' : ''}><span>${esc(eng.enabled ? t('engineOn') : t('engineOff'))}</span></label></div>
+      <div class="form-row"><label for="set-engine-on">${esc(t('engineEnable'))}</label><label class="engine-toggle"><input type="checkbox" id="set-engine-on" data-setting="engineEnabled"${eng.enabled ? ' checked' : ''}${app.engineChecking ? ' disabled' : ''}><span>${esc(app.engineChecking ? t('engineCheckingLabel') : (eng.enabled ? t('engineOn') : t('engineOff')))}</span></label></div>
       <p class="micro">${esc(t('engineEnableHint'))}</p>
+      ${app.engineEnableError ? `<p class="form-error" data-engine-enable-error>${esc(app.engineEnableError)}</p>` : ''}
+      ${app.engineTestMessage ? `<p class="micro engine-test-ok" data-engine-test-ok>${esc(app.engineTestMessage)}</p>` : ''}
       <div class="engine-fields">
         <div class="form-row"><label for="set-engine-path">${esc(t('enginePath'))}</label><input id="set-engine-path" class="text-input" data-engine-field="path" value="${esc(eng.path || '')}" spellcheck="false" autocomplete="off"></div>
         <div class="form-row"><label for="set-engine-model">${esc(t('engineModel'))}</label><input id="set-engine-model" class="text-input" data-engine-field="model" value="${esc(eng.model || '')}" spellcheck="false" autocomplete="off"></div>
         <div class="form-row"><label for="set-engine-config">${esc(t('engineConfig'))}</label><input id="set-engine-config" class="text-input" data-engine-field="config" value="${esc(eng.config || '')}" spellcheck="false" autocomplete="off"></div>
         <div class="form-row"><label for="set-engine-visits">${esc(t('engineVisits'))}</label><input id="set-engine-visits" class="text-input engine-number" type="number" min="1" max="100000" step="1" data-engine-field="maxVisits" value="${esc(eng.maxVisits ?? 100)}"></div>
         <p class="micro engine-status" data-engine-status data-state="${esc((app.engineStatus && app.engineStatus.state) || 'idle')}">${esc(engineStatusText())}</p>
+        <div class="btn-row engine-test-row"><button class="btn soft small" data-action="test-engine" ${app.engineChecking ? 'disabled' : ''}>${esc(t(app.engineChecking ? 'engineTesting' : 'engineTestBtn'))}</button></div>
         <p class="micro">${esc(t('engineDefaultsNote'))}</p>
       </div>
       <hr class="sep">
@@ -2167,8 +2559,7 @@ function html() {
     ${finished ? renderDone() : renderBoardColumn()}
     ${finished ? '' : renderSide()}
   </main>
-  ${finished ? '' : renderBoardReportCard()}
-  ${app.modal === 'editor' ? renderEditorModal() : app.modal === 'deck' ? renderDeckModal() : app.modal === 'settings' ? renderSettingsModal() : app.modal === 'users' ? renderUsersModal() : app.modal === 'performance' ? renderPerformanceModal() : app.modal === 'leaderboard' ? renderLeaderboardModal() : app.modal === 'import' ? renderImportModal() : ''}
+  ${app.modal === 'choose-user' ? renderChooseUserModal() : app.modal === 'virtual' ? renderVirtualModal() : app.modal === 'editor' ? renderEditorModal() : app.modal === 'deck' ? renderDeckModal() : app.modal === 'settings' ? renderSettingsModal() : app.modal === 'users' ? renderUsersModal() : app.modal === 'performance' ? renderPerformanceModal() : app.modal === 'leaderboard' ? renderLeaderboardModal() : app.modal === 'import' ? renderImportModal() : ''}
   ${app.toast ? `<div class="toast" role="status">${esc(app.toast.text)}</div>` : ''}
   <footer class="footer">
     <span class="footer-who"><span class="avatar avatar-sm" style="background:${esc(u.color)}">${esc(initialOf(u.name))}</span><span>${esc(t('currentUserLabel'))}: <strong>${esc(u.name)}</strong></span></span>
@@ -2227,7 +2618,7 @@ function wireEvents() {
     const action = el.dataset.action
     if (action === 'backdrop') {
       if (target === el) {
-        if (app.modal === 'editor') return
+        if (app.modal === 'editor' || app.modal === 'choose-user') return
         app.modal = null
         render()
       }
@@ -2237,9 +2628,32 @@ function wireEvents() {
       case 'open-deck': app.modal = 'deck'; app.deckSet = null; render(); break
       case 'open-collection': {
         const id = el.dataset.set
-        if (id && PROBLEMS.some((p) => p.set === id)) { app.deckSet = id; render() }
+        if (id && (PROBLEMS.some((p) => p.set === id) || virtualCollectionById(id))) { app.deckSet = id; render() }
         break
       }
+      case 'open-virtual': openVirtualModal(); break
+      case 'edit-virtual': openVirtualModal(el.dataset.id); break
+      case 'delete-virtual': deleteVirtualCollection(el.dataset.id); break
+      case 'virtual-toggle-tag': {
+        const d = app.virtualDraft
+        if (!d) break
+        const tag = el.dataset.tag
+        if (!tag) break
+        d.tags = Array.isArray(d.tags) ? d.tags : []
+        d.tags = d.tags.includes(tag) ? d.tags.filter((x) => x !== tag) : [...d.tags, tag]
+        app.virtualError = ''
+        render()
+        break
+      }
+      case 'virtual-match': {
+        if (!app.virtualDraft) break
+        app.virtualDraft.match = el.dataset.match === 'all' ? 'all' : 'any'
+        app.virtualError = ''
+        render()
+        break
+      }
+      case 'virtual-save': saveVirtualDraft(); break
+      case 'virtual-cancel': app.modal = 'deck'; app.virtualError = ''; render(); break
       case 'deck-collections': app.deckSet = null; render(); break
       case 'open-editor': openEditor(); break
       case 'open-import': openImportDialog(); break
@@ -2305,6 +2719,7 @@ function wireEvents() {
       case 'open-performance': app.modal = 'performance'; app.renamingId = null; app.userError = null; render(); break
       case 'open-leaderboard': app.modal = 'leaderboard'; app.renamingId = null; app.userError = null; render(); break
       case 'switch-user': switchToUser(el.dataset.id); break
+      case 'choose-user': switchToUser(el.dataset.id); break
       case 'add-user': submitNewUser(); break
       case 'rename-user': beginRenameUser(el.dataset.id); break
       case 'save-rename': submitRenameUser(); break
@@ -2320,8 +2735,10 @@ function wireEvents() {
         // collection — including when the current scope is "all". Otherwise the
         // next card after rating would fall back to bank order (built-in sets
         // first) instead of staying in the collection the user just chose.
-        if (picked && curScope !== picked.set) {
-          prog().prefs.collection = picked.set
+        const deckVirtual = app.deckSet ? virtualCollectionById(app.deckSet) : null
+        const targetScope = deckVirtual ? app.deckSet : picked && picked.set
+        if (picked && targetScope && curScope !== targetScope) {
+          prog().prefs.collection = targetScope
           app.skipped.clear()
           app.roundDone.clear()
           saveStore()
@@ -2331,7 +2748,7 @@ function wireEvents() {
       }
       case 'train-set': {
         const id = el.dataset.set === 'all' ? 'all' : el.dataset.set
-        if (id !== 'all' && !PROBLEMS.some((p) => p.set === id)) break
+        if (id !== 'all' && !PROBLEMS.some((p) => p.set === id) && !virtualCollectionById(id)) break
         prog().prefs.collection = id
         app.skipped.clear()
         app.roundDone.clear()
@@ -2350,6 +2767,7 @@ function wireEvents() {
       case 'undo': doUndo(); break
       case 'engine-pass': doPass(); break
       case 'engine-resign': doResign(); break
+      case 'test-engine': testEngine(); break
       case 'skip':
       case 'next-problem': doNextProblem(); break
       case 'retry': doRetry(); break
@@ -2433,13 +2851,16 @@ function wireEvents() {
       if (key === 'theme' && !['light', 'medium', 'dark'].includes(val)) val = 'light'
       if (key === 'language' && !['auto', 'zh', 'en'].includes(val)) val = 'auto'
       if (key === 'pickMode' && !['sequence', 'random'].includes(val)) val = 'sequence'
-      if (key === 'collection' && val !== 'all' && !PROBLEMS.some((p) => p.set === val)) val = 'all'
+      if (key === 'collection' && val !== 'all' && !PROBLEMS.some((p) => p.set === val) && !virtualCollectionById(val)) val = 'all'
       if (key === 'engineEnabled') {
+        if (app.engineChecking) { render(); return }
         if (!app.store.settings.engine) app.store.settings.engine = {}
-        app.store.settings.engine.enabled = val === true
+        if (val === true) { enableEngineAfterCheck(); return }
+        app.store.settings.engine.enabled = false
+        app.engineEnableError = ''
+        app.engineTestMessage = ''
         saveStore()
         render()
-        scheduleEngineStatusCheck(0)
         return
       }
       if (key === 'newPerDay') prog().prefs.newPerDay = NEW_OPTIONS.includes(val) ? val : 10
@@ -2468,6 +2889,31 @@ function wireEvents() {
   })
 
   document.addEventListener('input', (e) => {
+    if (app.modal === 'virtual' && e.target && e.target.dataset) {
+      const role = e.target.dataset.role
+      if (role === 'virtual-name') {
+        if (app.virtualDraft) app.virtualDraft.name = e.target.value
+        return
+      }
+      if (role === 'virtual-search') {
+        app.virtualSearch = e.target.value
+        const q = String(app.virtualSearch || '').trim().toLowerCase()
+        let anyVisible = false
+        for (const group of document.querySelectorAll('.virtual-tag-group')) {
+          let groupVisible = false
+          for (const chip of group.querySelectorAll('[data-virtual-tag-label]')) {
+            const show = !q || String(chip.dataset.virtualTagLabel || '').includes(q)
+            chip.hidden = !show
+            if (show) groupVisible = true
+          }
+          group.hidden = !groupVisible
+          if (groupVisible) anyVisible = true
+        }
+        const none = document.querySelector('[data-virtual-no-match]')
+        if (none) none.hidden = anyVisible
+        return
+      }
+    }
     if (app.modal === 'import' && app.importState && e.target && e.target.dataset && e.target.dataset.importField) {
       const field = e.target.dataset.importField
       if (field === 'title') app.importState.title = e.target.value
@@ -2486,7 +2932,14 @@ function wireEvents() {
       } else return
       saveStore()
       app.engineStatus = { state: 'idle', detail: '' }
+      app.engineEnableError = ''
+      app.engineTestMessage = ''
+      const errEl = document.querySelector('[data-engine-enable-error]')
+      if (errEl) errEl.remove()
+      const okEl = document.querySelector('[data-engine-test-ok]')
+      if (okEl) okEl.remove()
       updateEngineStatusDom()
+      updateEngineBadgeDom()
       scheduleEngineStatusCheck(600)
       return
     }
@@ -2528,7 +2981,7 @@ function wireEvents() {
     }
     if (tag === 'SELECT') return
     const k = e.key.toLowerCase()
-    if (e.key === 'Escape') { if (app.modal) { app.modal = null; render() } return }
+    if (e.key === 'Escape') { if (app.modal && app.modal !== 'choose-user') { app.modal = null; render() } return }
     if (app.modal) return
     const s = app.session
     if (!s) return
@@ -2681,7 +3134,13 @@ async function boot() {
     },
   }
 
-  startNext()
+  if (app.store.users.length > 1) {
+    app.modal = 'choose-user'
+    render()
+  } else {
+    startNext()
+  }
+  if (engineEnabled()) checkEngineStatus()
   connectLiveSignal()
 
   // When a session ends but short-term learning cards are still due soon,

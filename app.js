@@ -1762,9 +1762,9 @@
     config: "C:/katago/katago_v1.19_cuda/default_gtp.cfg",
     maxVisits: 100
   });
-  var DEFAULT_GLOBAL_SETTINGS = Object.freeze({ language: "auto", view: "crop", theme: "light", engine: DEFAULT_ENGINE_SETTINGS });
+  var DEFAULT_GLOBAL_SETTINGS = Object.freeze({ language: "auto", view: "crop", theme: "light", showReport: true, virtualCollections: [], engine: DEFAULT_ENGINE_SETTINGS });
   function defaultGlobalSettings() {
-    return { language: "auto", view: "crop", theme: "light", engine: { ...DEFAULT_ENGINE_SETTINGS } };
+    return { language: "auto", view: "crop", theme: "light", showReport: true, virtualCollections: [], engine: { ...DEFAULT_ENGINE_SETTINGS } };
   }
   var RATINGS2 = ["again", "hard", "good", "easy"];
   var MAX_HISTORY = 500;
@@ -1956,6 +1956,29 @@
       prefs: sanitizePrefs(src.prefs)
     };
   }
+  function sanitizeVirtualCollections(input) {
+    if (!Array.isArray(input)) return [];
+    const out = [];
+    const seen = /* @__PURE__ */ new Set();
+    for (const v of input) {
+      if (!isObj(v)) continue;
+      const id = typeof v.id === "string" ? v.id.trim() : "";
+      const name = typeof v.name === "string" ? v.name.replace(/\s+/g, " ").trim().slice(0, 60) : "";
+      if (!/^virtual-[a-z0-9-]{1,60}$/i.test(id) || seen.has(id) || !name) continue;
+      const tags = [];
+      for (const tag of Array.isArray(v.tags) ? v.tags : []) {
+        if (typeof tag !== "string") continue;
+        const clean = tag.trim().slice(0, 128);
+        if (clean && !tags.includes(clean)) tags.push(clean);
+        if (tags.length >= 200) break;
+      }
+      if (!tags.length) continue;
+      seen.add(id);
+      out.push({ id, name, tags, match: v.match === "all" ? "all" : "any" });
+      if (out.length >= 100) break;
+    }
+    return out;
+  }
   function sanitizeGlobalSettings(gs) {
     const s = isObj(gs) ? gs : {};
     const e = isObj(s.engine) ? s.engine : {};
@@ -1965,6 +1988,8 @@
       language: ["auto", "zh", "en"].includes(s.language) ? s.language : "auto",
       view: ["crop", "full"].includes(s.view) ? s.view : "crop",
       theme: ["light", "medium", "dark"].includes(s.theme) ? s.theme : "light",
+      showReport: s.showReport !== false,
+      virtualCollections: sanitizeVirtualCollections(s.virtualCollections),
       engine: {
         enabled: e.enabled === true,
         path: path(e.path, DEFAULT_ENGINE_SETTINGS.path),
@@ -2313,6 +2338,36 @@
       deckLegendScheduled: "Scheduled",
       deckHint: "Click a number to practise that problem now.",
       deckSetMeta: "{done} / {total} practised",
+      virtualNew: "Virtual collection",
+      virtualNewTitle: "New virtual collection",
+      virtualEditTitle: "Edit virtual collection",
+      virtualModalSub: "Combine tags from all problem folders. The result becomes a virtual collection you can open, train and edit like a real collection.",
+      virtualName: "Name",
+      virtualNamePh: "e.g. Easy ko problems",
+      virtualMatchLabel: "Match",
+      virtualMatchAny: "Any selected tag",
+      virtualMatchAll: "All selected tags",
+      virtualPreview: "{n} matching problems",
+      virtualSearchPh: "Filter tags\u2026",
+      virtualNoTags: "No tags match.",
+      virtualNeedName: "Give the virtual collection a name.",
+      virtualNeedTag: "Select at least one tag.",
+      virtualNameDup: "A virtual collection with this name already exists.",
+      virtualSaveNew: "Create collection",
+      virtualSaveEdit: "Save changes",
+      virtualBadge: "Virtual",
+      virtualDeleted: "Virtual collection deleted.",
+      deleteVirtualConfirm: "Delete the virtual collection \u201C{name}\u201D?",
+      editVirtual: "Edit",
+      virtualCriteriaAny: "Any of: {tags}",
+      virtualCriteriaAll: "All of: {tags}",
+      virtualFacetTheme: "Theme",
+      virtualFacetSide: "To play",
+      virtualFacetGoal: "Goal",
+      virtualFacetDifficulty: "Difficulty",
+      virtualFacetLevel: "Level",
+      virtualFacetAnnotation: "Annotation",
+      virtualFacetOther: "Other",
       close: "Close",
       settingsTitle: "Settings",
       setNewPerDay: "New problems per day",
@@ -2326,6 +2381,8 @@
       themeMedium: "Medium",
       themeDark: "Dark",
       setThemeHint: "Device-wide look. Light is the warm-paper default; the wooden board and stones stay the same in every theme.",
+      setShowReport: "Board report card",
+      setShowReportHint: "Show the board report card (cropped size, roles, stone counts, SGF and GTP console) below the controls while a puzzle is on screen. It scrolls with the page.",
       setPickMode: "Next problem",
       pickModeSequence: "Bank order",
       pickModeRandom: "Random: 75% new \xB7 25% mistakes",
@@ -2353,6 +2410,9 @@
       shortcutsPlay: "H hint \xB7 U undo \xB7 S show answer",
       problemsUnit: "{n} problems",
       usersTitle: "Users",
+      chooseUserTitle: "Choose a player",
+      chooseUserSub: "More than one player is registered on this device. Pick a player before starting the puzzle.",
+      chooseUserStart: "Start",
       usersSub: "Each player keeps their own progress, review schedule and statistics on this device.",
       manageUsers: "Manage users",
       currentUser: "Current",
@@ -2415,8 +2475,13 @@
       reportBoard: "Board report",
       reportCropSize: "Cropped board size",
       reportSgfLabel: "Initial SGF (cropped view)",
+      reportTagsLabel: "Tags",
+      reportTagsNone: "No tags",
       reportGtpLabel: "GTP console",
       reportGtpEmpty: "No GTP messages yet.",
+      difficultyEasy: "Easy",
+      difficultyIntermediate: "Intermediate",
+      difficultyHard: "Hard",
       reportAttacker: "Attacker",
       reportDefender: "Defender",
       reportRoleUnclear: "Unclear",
@@ -2427,8 +2492,12 @@
       reportRoleBasisSetup: "Rough guess from the setup stone count",
       reportRoleBasisUnclear: "Not enough information to tell",
       engineSection: "KataGo engine",
-      engineOnBadge: "KataGo On",
+      engineOnBadge: "\u{1F916}",
       engineOnBadgeTitle: "KataGo engine is on \u2014 open Settings",
+      engineOnBadgeChecking: "\u23F3",
+      engineOnBadgeCheckingTitle: "KataGo engine is enabled \u2014 checking availability; open Settings",
+      engineOnBadgeUnavailable: "\u26A0\uFE0F",
+      engineOnBadgeUnavailableTitle: "KataGo is enabled but unavailable \u2014 open Settings to check the paths or server",
       engineYourTurn: "Your turn ({side})",
       engineThinkingTurn: "KataGo ({side}) is thinking\u2026",
       engineEnable: "Play KataGo when my move leaves the recorded lines",
@@ -2443,6 +2512,13 @@
       engineStatusChecking: "Checking KataGo\u2026",
       engineStatusAvailable: "KataGo found \u2014 it starts on demand",
       engineStatusUnavailable: "KataGo unavailable: {detail}",
+      engineCheckingLabel: "Checking\u2026",
+      engineEnableFail: "Cannot enable KataGo: {msg}",
+      engineTestBtn: "Test engine",
+      engineTesting: "Testing\u2026",
+      engineTestOk: "{name} is ready ({version}).",
+      engineTestFail: "KataGo test failed: {msg}",
+      engineFallbackNotice: "KataGo unavailable \u2014 this move used the normal trainer feedback. ({msg})",
       engineNotDetected: "local engine server not reachable",
       engineDefaultsNote: "Local defaults for this device; change the paths for another installation.",
       engineThinkingTitle: "KataGo is thinking\u2026",
@@ -2458,6 +2534,8 @@
       engineScoringBody: "Both sides have passed. KataGo is counting the result.",
       engineWin: "You win!",
       engineLose: "KataGo wins",
+      engineBlackWins: "Black wins",
+      engineWhiteWins: "White wins",
       engineDraw: "Draw",
       engineBothPassed: "Both sides passed.",
       engineFinalScore: "Final score: {score}.",
@@ -2691,6 +2769,36 @@
       deckLegendScheduled: "\u5DF2\u6392\u671F",
       deckHint: "\u70B9\u51FB\u9898\u53F7\u53EF\u76F4\u63A5\u7EC3\u4E60\u8BE5\u9898\u3002",
       deckSetMeta: "\u5DF2\u7EC3 {done} / {total}",
+      virtualNew: "\u865A\u62DF\u9898\u96C6",
+      virtualNewTitle: "\u65B0\u5EFA\u865A\u62DF\u9898\u96C6",
+      virtualEditTitle: "\u7F16\u8F91\u865A\u62DF\u9898\u96C6",
+      virtualModalSub: "\u4ECE\u6240\u6709\u9898\u76EE\u6587\u4EF6\u5939\u7684\u6807\u7B7E\u4E2D\u7EC4\u5408\u7B5B\u9009\u6761\u4EF6\uFF1B\u7ED3\u679C\u4F1A\u6210\u4E3A\u4E00\u4E2A\u53EF\u6253\u5F00\u3001\u8BAD\u7EC3\u548C\u7F16\u8F91\u7684\u865A\u62DF\u9898\u96C6\u3002",
+      virtualName: "\u540D\u79F0",
+      virtualNamePh: "\u4F8B\u5982\uFF1A\u7B80\u5355\u7684\u52AB\u9898",
+      virtualMatchLabel: "\u5339\u914D\u65B9\u5F0F",
+      virtualMatchAny: "\u5339\u914D\u4EFB\u4E00\u6807\u7B7E",
+      virtualMatchAll: "\u5339\u914D\u6240\u6709\u6807\u7B7E",
+      virtualPreview: "\u5339\u914D {n} \u9053\u9898",
+      virtualSearchPh: "\u7B5B\u9009\u6807\u7B7E\u2026",
+      virtualNoTags: "\u6CA1\u6709\u5339\u914D\u7684\u6807\u7B7E\u3002",
+      virtualNeedName: "\u8BF7\u4E3A\u865A\u62DF\u9898\u96C6\u8F93\u5165\u540D\u79F0\u3002",
+      virtualNeedTag: "\u8BF7\u81F3\u5C11\u9009\u62E9\u4E00\u4E2A\u6807\u7B7E\u3002",
+      virtualNameDup: "\u5DF2\u6709\u540C\u540D\u7684\u865A\u62DF\u9898\u96C6\u3002",
+      virtualSaveNew: "\u521B\u5EFA\u9898\u96C6",
+      virtualSaveEdit: "\u4FDD\u5B58\u4FEE\u6539",
+      virtualBadge: "\u865A\u62DF",
+      virtualDeleted: "\u865A\u62DF\u9898\u96C6\u5DF2\u5220\u9664\u3002",
+      deleteVirtualConfirm: "\u5220\u9664\u865A\u62DF\u9898\u96C6\u201C{name}\u201D\uFF1F",
+      editVirtual: "\u7F16\u8F91",
+      virtualCriteriaAny: "\u4EFB\u4E00\u6807\u7B7E\uFF1A{tags}",
+      virtualCriteriaAll: "\u5168\u90E8\u6807\u7B7E\uFF1A{tags}",
+      virtualFacetTheme: "\u4E3B\u9898",
+      virtualFacetSide: "\u5148\u624B\u65B9",
+      virtualFacetGoal: "\u76EE\u6807",
+      virtualFacetDifficulty: "\u96BE\u5EA6",
+      virtualFacetLevel: "\u7EA7\u522B",
+      virtualFacetAnnotation: "\u6807\u6CE8",
+      virtualFacetOther: "\u5176\u4ED6",
       close: "\u5173\u95ED",
       settingsTitle: "\u8BBE\u7F6E",
       setNewPerDay: "\u6BCF\u65E5\u65B0\u9898",
@@ -2704,6 +2812,8 @@
       themeMedium: "\u4E2D\u95F4\u8272",
       themeDark: "\u6DF1\u8272",
       setThemeHint: "\u6574\u4E2A\u8BBE\u5907\u7684\u5916\u89C2\u4E3B\u9898\uFF0C\u9ED8\u8BA4\u662F\u6D45\u8272\uFF1B\u68CB\u76D8\u6728\u8272\u4E0E\u68CB\u5B50\u5728\u5404\u4E3B\u9898\u4E0B\u4FDD\u6301\u4E00\u81F4\u3002",
+      setShowReport: "\u68CB\u76D8\u62A5\u544A\u5361\u7247",
+      setShowReportHint: "\u7B54\u9898\u65F6\u5728\u64CD\u4F5C\u533A\u4E0B\u65B9\u663E\u793A\u68CB\u76D8\u62A5\u544A\u5361\u7247\uFF08\u88C1\u526A\u5927\u5C0F\u3001\u653B\u9632\u89D2\u8272\u3001\u5B50\u6570\u3001SGF \u4E0E GTP \u63A7\u5236\u53F0\uFF09\uFF0C\u968F\u9875\u9762\u4E00\u8D77\u6EDA\u52A8\u3002",
       setPickMode: "\u4E0B\u4E00\u9898",
       pickModeSequence: "\u9898\u5E93\u987A\u5E8F",
       pickModeRandom: "\u968F\u673A\uFF1A\u65B0\u9898 75% \xB7 \u9519\u9898 25%",
@@ -2731,6 +2841,9 @@
       shortcutsPlay: "H \u63D0\u793A \xB7 U \u64A4\u9500 \xB7 S \u770B\u7B54\u6848",
       problemsUnit: "{n} \u9898",
       usersTitle: "\u7528\u6237",
+      chooseUserTitle: "\u9009\u62E9\u73A9\u5BB6",
+      chooseUserSub: "\u8FD9\u53F0\u8BBE\u5907\u4E0A\u6CE8\u518C\u4E86\u591A\u4F4D\u73A9\u5BB6\uFF0C\u8BF7\u5148\u9009\u62E9\u4E00\u4F4D\u518D\u5F00\u59CB\u505A\u9898\u3002",
+      chooseUserStart: "\u5F00\u59CB",
       usersSub: "\u6BCF\u4F4D\u68CB\u53CB\u5728\u672C\u673A\u90FD\u6709\u72EC\u7ACB\u7684\u8FDB\u5EA6\u3001\u590D\u4E60\u8BA1\u5212\u548C\u6210\u7EE9\u3002",
       manageUsers: "\u7BA1\u7406\u7528\u6237",
       currentUser: "\u5F53\u524D",
@@ -2793,8 +2906,13 @@
       reportBoard: "\u68CB\u76D8\u62A5\u544A",
       reportCropSize: "\u88C1\u526A\u68CB\u76D8\u5927\u5C0F",
       reportSgfLabel: "\u521D\u59CB\u5C40\u9762 SGF\uFF08\u88C1\u526A\u89C6\u56FE\uFF09",
+      reportTagsLabel: "\u6807\u7B7E",
+      reportTagsNone: "\u65E0\u6807\u7B7E",
       reportGtpLabel: "GTP \u63A7\u5236\u53F0",
       reportGtpEmpty: "\u6682\u65E0 GTP \u6D88\u606F\u3002",
+      difficultyEasy: "\u7B80\u5355",
+      difficultyIntermediate: "\u4E2D\u7B49",
+      difficultyHard: "\u56F0\u96BE",
       reportAttacker: "\u653B\u51FB\u65B9",
       reportDefender: "\u9632\u5B88\u65B9",
       reportRoleUnclear: "\u4E0D\u6E05\u695A",
@@ -2805,8 +2923,12 @@
       reportRoleBasisSetup: "\u6309\u521D\u59CB\u68CB\u5B50\u6570\u91CF\u7C97\u7565\u731C\u6D4B",
       reportRoleBasisUnclear: "\u4FE1\u606F\u4E0D\u8DB3\uFF0C\u65E0\u6CD5\u5224\u65AD",
       engineSection: "KataGo \u5F15\u64CE",
-      engineOnBadge: "KataGo \u5F00",
+      engineOnBadge: "\u{1F916}",
       engineOnBadgeTitle: "KataGo \u5F15\u64CE\u5DF2\u5F00\u542F\u2014\u2014\u6253\u5F00\u8BBE\u7F6E",
+      engineOnBadgeChecking: "\u23F3",
+      engineOnBadgeCheckingTitle: "KataGo \u5F15\u64CE\u5DF2\u5F00\u542F\u2014\u2014\u6B63\u5728\u68C0\u67E5\u53EF\u7528\u6027\uFF1B\u6253\u5F00\u8BBE\u7F6E",
+      engineOnBadgeUnavailable: "\u26A0\uFE0F",
+      engineOnBadgeUnavailableTitle: "KataGo \u8BBE\u7F6E\u5DF2\u5F00\u542F\uFF0C\u4F46\u5F15\u64CE\u4E0D\u53EF\u7528\u2014\u2014\u6253\u5F00\u8BBE\u7F6E\u68C0\u67E5\u8DEF\u5F84\u6216\u670D\u52A1",
       engineYourTurn: "\u8F6E\u5230\u4F60\uFF08{side}\uFF09",
       engineThinkingTurn: "KataGo\uFF08{side}\uFF09\u601D\u8003\u4E2D\u2026",
       engineEnable: "\u5F53\u6211\u7684\u7740\u6CD5\u8D70\u51FA\u9898\u76EE\u8BB0\u5F55\u7684\u53D8\u5316\u65F6\uFF0C\u7531 KataGo \u63A5\u624B\u4E0B\u68CB",
@@ -2821,6 +2943,13 @@
       engineStatusChecking: "\u6B63\u5728\u68C0\u67E5 KataGo\u2026",
       engineStatusAvailable: "\u5DF2\u627E\u5230 KataGo\u2014\u2014\u9996\u6B21\u9700\u8981\u65F6\u542F\u52A8",
       engineStatusUnavailable: "KataGo \u4E0D\u53EF\u7528\uFF1A{detail}",
+      engineCheckingLabel: "\u68C0\u67E5\u4E2D\u2026",
+      engineEnableFail: "\u65E0\u6CD5\u5F00\u542F KataGo\uFF1A{msg}",
+      engineTestBtn: "\u6D4B\u8BD5\u5F15\u64CE",
+      engineTesting: "\u6D4B\u8BD5\u4E2D\u2026",
+      engineTestOk: "{name} \u5DF2\u5C31\u7EEA\uFF08{version}\uFF09\u3002",
+      engineTestFail: "KataGo \u6D4B\u8BD5\u5931\u8D25\uFF1A{msg}",
+      engineFallbackNotice: "KataGo \u4E0D\u53EF\u7528\u2014\u2014\u8FD9\u624B\u5DF2\u6309\u666E\u901A\u8BAD\u7EC3\u6A21\u5F0F\u5904\u7406\u3002\uFF08{msg}\uFF09",
       engineNotDetected: "\u65E0\u6CD5\u8FDE\u63A5\u672C\u5730\u5F15\u64CE\u670D\u52A1",
       engineDefaultsNote: "\u8FD9\u662F\u672C\u673A\u7684\u9ED8\u8BA4\u8DEF\u5F84\uFF1B\u6362\u4E00\u53F0\u673A\u5668\u65F6\u8BF7\u4FEE\u6539\u3002",
       engineThinkingTitle: "KataGo \u6B63\u5728\u601D\u8003\u2026",
@@ -2836,6 +2965,8 @@
       engineScoringBody: "\u53CC\u65B9\u90FD\u5DF2\u505C\u4E00\u624B\uFF0CKataGo \u6B63\u5728\u8BA1\u7B97\u7ED3\u679C\u3002",
       engineWin: "\u4F60\u8D62\u4E86\uFF01",
       engineLose: "KataGo \u80DC",
+      engineBlackWins: "\u9ED1\u80DC",
+      engineWhiteWins: "\u767D\u80DC",
       engineDraw: "\u548C\u68CB",
       engineBothPassed: "\u53CC\u65B9\u90FD\u505C\u4E00\u624B\u3002",
       engineFinalScore: "\u7EC8\u5C40\u7ED3\u679C\uFF1A{score}\u3002",
@@ -3315,7 +3446,7 @@
 
   // src/version.js
   var APP_NAME = "Tsumego Trainer";
-  var APP_VERSION = "0.3.5";
+  var APP_VERSION = "0.3.13";
 
   // src/role-inference.js
   var WORD = { B: "black", W: "white" };
@@ -4199,6 +4330,12 @@ ${oldText}`];
     // i18n key, shown in the users modal
     userErrorScope: "new",
     // 'new' | 'rename'
+    virtualDraft: null,
+    // { id, name, tags, match } while editing a virtual collection
+    virtualError: "",
+    // validation/error text in the virtual-collection modal
+    virtualSearch: "",
+    // tag filter in the virtual-collection modal
     editor: null,
     // author-mode state + UI fields, see openEditor()
     editorGeom: null,
@@ -4211,6 +4348,12 @@ ${oldText}`];
     // invalidates late engine replies after undo/next/new game
     engineStatus: { state: "idle", detail: "" },
     // Settings availability display
+    engineChecking: false,
+    // enabling/testing KataGo is in progress
+    engineEnableError: "",
+    // shown under the KataGo toggle/test button
+    engineTestMessage: "",
+    // success message after the explicit test
     engineStatusTimer: null,
     engineStatusToken: null
   };
@@ -4230,26 +4373,105 @@ ${oldText}`];
     }
     return [...map.values()];
   }
+  function virtualCollections() {
+    const list = app.store && app.store.settings ? app.store.settings.virtualCollections : null;
+    return Array.isArray(list) ? list : [];
+  }
+  function virtualCollectionById(id) {
+    return virtualCollections().find((v) => v.id === id) || null;
+  }
+  function problemFilterTagIds(p) {
+    const ids = new Set(Array.isArray(p.tags) ? p.tags.filter((tag) => typeof tag === "string" && tag) : []);
+    if (p.toPlay === "B" || p.toPlay === "W") ids.add(p.toPlay === "B" ? "side-black" : "side-white");
+    const difficulty = String(p.difficulty || "").toLowerCase();
+    if (["easy", "intermediate", "hard"].includes(difficulty)) ids.add("difficulty-" + difficulty);
+    return [...ids];
+  }
+  function virtualCollectionMatches(vc, p) {
+    const selected = Array.isArray(vc && vc.tags) ? vc.tags : [];
+    if (!selected.length) return false;
+    const tags = problemFilterTagIds(p);
+    return vc.match === "all" ? selected.every((tag) => tags.includes(tag)) : selected.some((tag) => tags.includes(tag));
+  }
+  function virtualCollectionProblems(vc) {
+    return PROBLEMS.filter((p) => virtualCollectionMatches(vc, p));
+  }
+  function tagLabelFromDef(def, language) {
+    if (!def) return "";
+    const l = def.labels;
+    if (typeof l === "string") return l;
+    if (l && typeof l === "object") return l[language] || l.en || l.zh || "";
+    if (def.label) return String(def.label);
+    return "";
+  }
+  function virtualTagCatalog() {
+    const language = lang() === "zh" ? "zh" : "en";
+    const defs = /* @__PURE__ */ new Map();
+    for (const collection of IMPORTED) {
+      for (const tag of collection.taxonomy && collection.taxonomy.tags || []) {
+        if (!tag || !tag.id || defs.has(tag.id)) continue;
+        defs.set(tag.id, { id: tag.id, label: tagLabelFromDef(tag, language) || tag.id, facet: tag.facet || "other", count: 0 });
+      }
+    }
+    const synthetic = [
+      ["side-black", "side", t("blackToPlay")],
+      ["side-white", "side", t("whiteToPlay")],
+      ["difficulty-easy", "difficulty", t("difficultyEasy")],
+      ["difficulty-intermediate", "difficulty", t("difficultyIntermediate")],
+      ["difficulty-hard", "difficulty", t("difficultyHard")]
+    ];
+    for (const [id, facet, label] of synthetic) {
+      if (!defs.has(id)) defs.set(id, { id, facet, label, count: 0 });
+    }
+    for (const p of PROBLEMS) {
+      for (const id of problemFilterTagIds(p)) {
+        let def = defs.get(id);
+        if (!def) {
+          def = { id, label: id, facet: "other", count: 0 };
+          defs.set(id, def);
+        }
+        def.count += 1;
+      }
+    }
+    const order = { theme: 0, goal: 1, difficulty: 2, level: 3, side: 4, annotation: 5, other: 6 };
+    return [...defs.values()].filter((def) => def.count > 0).sort((a, b) => (order[a.facet] ?? 9) - (order[b.facet] ?? 9) || a.label.localeCompare(b.label));
+  }
+  function virtualFacetLabel(facet) {
+    const key = { theme: "virtualFacetTheme", goal: "virtualFacetGoal", difficulty: "virtualFacetDifficulty", level: "virtualFacetLevel", side: "virtualFacetSide", annotation: "virtualFacetAnnotation" }[facet] || "virtualFacetOther";
+    return t(key);
+  }
+  function virtualCriteriaText(vc) {
+    const map = new Map(virtualTagCatalog().map((tag) => [tag.id, tag.label]));
+    const labels = (vc && vc.tags ? vc.tags : []).map((id) => map.get(id) || id);
+    if (!labels.length) return "";
+    return t(vc.match === "all" ? "virtualCriteriaAll" : "virtualCriteriaAny", { tags: labels.join(", ") });
+  }
   function activeCollection() {
     const id = prog() && prog().prefs ? prog().prefs.collection : "all";
     if (!id || id === "all") return null;
-    return PROBLEMS.some((p) => p.set === id) ? id : null;
+    return PROBLEMS.some((p) => p.set === id) || virtualCollectionById(id) ? id : null;
   }
   function scopedProblems() {
     const id = activeCollection();
-    return id ? PROBLEMS.filter((p) => p.set === id) : PROBLEMS;
+    if (!id) return PROBLEMS;
+    const vc = virtualCollectionById(id);
+    return vc ? virtualCollectionProblems(vc) : PROBLEMS.filter((p) => p.set === id);
   }
   function activeCollectionTitle() {
     const id = activeCollection();
     if (!id) return t("allCollections");
+    const vc = virtualCollectionById(id);
+    if (vc) return vc.name;
     const g = problemSetGroups().find((x) => x.id === id);
     return g ? g.title : id;
   }
   function collectionOptionsHtml(selected = activeCollection() || "all") {
-    const value = selected === "all" || problemSetGroups().some((g) => g.id === selected) ? selected : "all";
+    const realGroups = problemSetGroups();
+    const value = selected === "all" || realGroups.some((g) => g.id === selected) || virtualCollections().some((v) => v.id === selected) ? selected : "all";
     return [
       `<option value="all"${value === "all" ? " selected" : ""}>${esc(t("allCollections"))}</option>`,
-      ...problemSetGroups().map((g) => `<option value="${esc(g.id)}"${value === g.id ? " selected" : ""}>${esc(g.title)} (${g.count})</option>`)
+      ...realGroups.map((g) => `<option value="${esc(g.id)}"${value === g.id ? " selected" : ""}>${esc(g.title)} (${g.count})</option>`),
+      ...virtualCollections().map((v) => `<option value="${esc(v.id)}"${value === v.id ? " selected" : ""}>${esc(v.name)} (${virtualCollectionProblems(v).length})</option>`)
     ].join("");
   }
   function engineSettings() {
@@ -4281,11 +4503,34 @@ ${oldText}`];
     el.textContent = engineStatusText();
     el.dataset.state = app.engineStatus && app.engineStatus.state || "idle";
   }
-  async function checkEngineStatus() {
-    const token = {};
-    app.engineStatusToken = token;
-    app.engineStatus = { state: "checking", detail: "" };
-    updateEngineStatusDom();
+  function engineBadgeInfo() {
+    const st = app.engineStatus || { state: "idle", detail: "" };
+    if (st.state === "unavailable") {
+      return {
+        cls: " is-unavailable",
+        text: t("engineOnBadgeUnavailable"),
+        title: t("engineOnBadgeUnavailableTitle")
+      };
+    }
+    if (st.state === "available") {
+      return { cls: "", text: t("engineOnBadge"), title: t("engineOnBadgeTitle") };
+    }
+    return {
+      cls: " is-checking",
+      text: t("engineOnBadgeChecking"),
+      title: t("engineOnBadgeCheckingTitle")
+    };
+  }
+  function updateEngineBadgeDom() {
+    const el = document.querySelector("[data-engine-badge]");
+    if (!el) return;
+    const info = engineBadgeInfo();
+    el.className = "engine-on-badge" + info.cls;
+    el.title = info.title;
+    el.setAttribute("aria-label", info.title);
+    el.innerHTML = esc(info.text);
+  }
+  async function fetchEngineStatus() {
     try {
       const r = await fetch("__engine/status", {
         method: "POST",
@@ -4293,20 +4538,77 @@ ${oldText}`];
         body: JSON.stringify({ ...engineRequestConfig(), enabled: engineEnabled() })
       });
       const body = await r.json().catch(() => null);
-      if (app.engineStatusToken !== token) return;
       if (r.ok && body && body.ok) {
-        if (body.available) app.engineStatus = { state: "available", detail: "" };
-        else app.engineStatus = {
+        if (body.available) return { state: "available", detail: "" };
+        return {
           state: "unavailable",
           detail: (body.missing && body.missing.length ? body.missing.join(", ") : body.error) || ""
         };
-      } else {
-        app.engineStatus = { state: "unavailable", detail: body && body.error || `HTTP ${r.status}` };
       }
+      return { state: "unavailable", detail: body && body.error || `HTTP ${r.status}` };
     } catch (e) {
-      if (app.engineStatusToken === token) app.engineStatus = { state: "unavailable", detail: t("engineNotDetected") };
+      return { state: "unavailable", detail: t("engineNotDetected") };
     }
+  }
+  async function checkEngineStatus() {
+    if (app.engineChecking) return;
+    const token = {};
+    app.engineStatusToken = token;
+    app.engineStatus = { state: "checking", detail: "" };
     updateEngineStatusDom();
+    updateEngineBadgeDom();
+    const result = await fetchEngineStatus();
+    if (app.engineStatusToken !== token) return;
+    app.engineStatus = result;
+    updateEngineStatusDom();
+    updateEngineBadgeDom();
+  }
+  async function enableEngineAfterCheck() {
+    if (app.engineChecking) return;
+    app.engineChecking = true;
+    app.engineEnableError = "";
+    app.engineTestMessage = "";
+    const token = {};
+    app.engineStatusToken = token;
+    app.engineStatus = { state: "checking", detail: "" };
+    render();
+    const result = await fetchEngineStatus();
+    if (app.engineStatusToken !== token) {
+      app.engineChecking = false;
+      return;
+    }
+    app.engineStatus = result;
+    app.engineChecking = false;
+    if (result.state !== "available") {
+      app.store.settings.engine.enabled = false;
+      app.engineEnableError = t("engineEnableFail", { msg: result.detail || t("engineNotDetected") });
+      saveStore2();
+      render();
+      return;
+    }
+    app.store.settings.engine.enabled = true;
+    app.engineEnableError = "";
+    saveStore2();
+    render();
+  }
+  async function testEngine() {
+    if (app.engineChecking) return;
+    app.engineChecking = true;
+    app.engineEnableError = "";
+    app.engineTestMessage = "";
+    app.engineStatus = { state: "checking", detail: "" };
+    render();
+    try {
+      const result = await postEngineJson("__engine/test", engineRequestConfig());
+      app.engineStatus = { state: "available", detail: "" };
+      app.engineTestMessage = t("engineTestOk", { name: result.name || "KataGo", version: result.version || "" });
+    } catch (e) {
+      const message = String(e && e.message || e || "");
+      app.engineStatus = { state: "unavailable", detail: message };
+      app.engineEnableError = t("engineTestFail", { msg: message });
+    }
+    app.engineChecking = false;
+    render();
   }
   function scheduleEngineStatusCheck(delay = 500) {
     clearTimeout(app.engineStatusTimer);
@@ -4873,6 +5175,9 @@ ${oldText}`];
     const token = beginEngineWait("engineThinking");
     postEngineJson("__engine/move", { ...engineRequestConfig(), ...payload, color: engineColor }).then((result) => {
       if (app.engineRequestToken !== token || app.session !== s) return;
+      app.engineStatus = { state: "available", detail: "" };
+      updateEngineStatusDom();
+      updateEngineBadgeDom();
       setGtpLog(s, result.gtpLog);
       if (result.resign) {
         app.engineRequestToken = null;
@@ -4881,7 +5186,7 @@ ${oldText}`];
         app.feedback = null;
         app.hint = null;
         app.wrongGuess = null;
-        render();
+        requestEngineOwnership(s, geom);
         return;
       }
       app.engineRequestToken = null;
@@ -4919,13 +5224,18 @@ ${oldText}`];
       const message = String(err && err.message || err || "");
       s.restoreTurnSnapshot(snapshot);
       setGtpLog(s, err && err.gtpLog);
+      app.engineStatus = { state: "unavailable", detail: message };
+      updateEngineStatusDom();
+      updateEngineBadgeDom();
       if (s.engineActive) {
         app.feedback = { kind: "engineError", message };
         render();
         return;
       }
-      if (typeof fallback === "function") fallback(message);
-      else {
+      if (typeof fallback === "function") {
+        fallback(message);
+        showToast(t("engineFallbackNotice", { msg: message }));
+      } else {
         app.feedback = { kind: "engineError", message };
         render();
       }
@@ -4975,7 +5285,7 @@ ${oldText}`];
         const ly = dy - geom.y0;
         if (lx < 0 || ly < 0 || ly >= ownership.length || lx >= ownership[ly].length) continue;
         const white = ownership[ly][lx];
-        if (sign === 1 && white > 0.5 || sign === -1 && white < 0.5) points.push({ x, y });
+        if (sign === 1 && white > 0.5 || sign === -1 && white < -0.5) points.push({ x, y });
       }
     }
     return s.removeDeadStones(points);
@@ -4993,6 +5303,9 @@ ${oldText}`];
     const token = beginEngineWait("engineScoring");
     postEngineJson("__engine/score", { ...engineRequestConfig(), ...payload }).then((result) => {
       if (app.engineRequestToken !== token || app.session !== s) return;
+      app.engineStatus = { state: "available", detail: "" };
+      updateEngineStatusDom();
+      updateEngineBadgeDom();
       app.engineRequestToken = null;
       app.engineThinking = false;
       setGtpLog(s, result.gtpLog);
@@ -5022,7 +5335,41 @@ ${oldText}`];
       app.engineThinking = false;
       if (snapshot) s.restoreTurnSnapshot(snapshot);
       setGtpLog(s, err && err.gtpLog);
+      app.engineStatus = { state: "unavailable", detail: String(err && err.message || err || "") };
+      updateEngineStatusDom();
+      updateEngineBadgeDom();
       app.feedback = { kind: "engineError", message: String(err && err.message || err || "") };
+      render();
+    });
+  }
+  function requestEngineOwnership(s, geom) {
+    if (!s || !s.engineGameOver) {
+      render();
+      return;
+    }
+    let payload;
+    try {
+      payload = buildEnginePosition(s, geom);
+    } catch (e) {
+      render();
+      return;
+    }
+    const token = {};
+    app.engineRequestToken = token;
+    app.engineThinking = true;
+    render();
+    postEngineJson("__engine/score", { ...engineRequestConfig(), ...payload }).then((result) => {
+      if (app.engineRequestToken !== token || app.session !== s) return;
+      app.engineRequestToken = null;
+      app.engineThinking = false;
+      setGtpLog(s, result.gtpLog);
+      removeDeadStonesFromScore(s, geom, result.ownership);
+      render();
+    }).catch((err) => {
+      if (app.engineRequestToken !== token || app.session !== s) return;
+      app.engineRequestToken = null;
+      app.engineThinking = false;
+      setGtpLog(s, err && err.gtpLog);
       render();
     });
   }
@@ -5066,7 +5413,7 @@ ${oldText}`];
     app.feedback = null;
     app.hint = null;
     app.wrongGuess = null;
-    render();
+    requestEngineOwnership(s, boardGeometry(s.puzzle, "crop", app.form));
   }
   function handleBoardPoint(x, y) {
     const s = app.session;
@@ -5285,7 +5632,10 @@ ${oldText}`];
       <svg class="chev" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
     </button>
     <div class="top-actions">
-      ${engineEnabled() ? `<button type="button" class="engine-on-badge" data-action="open-settings" title="${esc(t("engineOnBadgeTitle"))}" aria-label="${esc(t("engineOnBadgeTitle"))}"><span class="engine-on-dot" aria-hidden="true"></span>${esc(t("engineOnBadge"))}</button>` : ""}
+      ${engineEnabled() ? (() => {
+      const info = engineBadgeInfo();
+      return `<button type="button" class="engine-on-badge${info.cls}" data-action="open-settings" data-engine-badge title="${esc(info.title)}" aria-label="${esc(info.title)}">${esc(info.text)}</button>`;
+    })() : ""}
       <button class="btn ghost" data-action="open-deck" aria-label="${esc(t("library"))}">${icon("grid")}<span>${esc(t("library"))}</span></button>
       <button class="btn ghost" data-action="open-leaderboard" aria-label="${esc(t("leaderboard"))}">${icon("trophy")}<span>${esc(t("leaderboard"))}</span></button>
       <div class="view-switch lang-switch" role="group" aria-label="${esc(t("setLanguage"))}">
@@ -5374,6 +5724,10 @@ ${oldText}`];
         kind = "bad";
         mark = "\u2717";
         title = t("engineLose");
+      }
+      if (r.winner === "engine") {
+        const color = r.winnerColor || (puzzle.toPlay === "B" ? "W" : "B");
+        return card("bad", "\u2717", t(color === "B" ? "engineBlackWins" : "engineWhiteWins"), "");
       }
       let body = "";
       if (r.reason === "passes") {
@@ -5496,9 +5850,36 @@ ${oldText}`];
     if (aw.length) sgfText += `AW[${aw.join("][")}]`;
     return sgfText + ")";
   }
+  function reportTagLabels(raw) {
+    if (!raw) return [];
+    const collection = IMPORTED.find((c) => c.setId === raw.set);
+    const defs = new Map((((collection || {}).taxonomy || {}).tags || []).map((tag) => [tag.id, tag]));
+    const ids = [];
+    if (raw.primaryTag) ids.push(raw.primaryTag);
+    for (const id of raw.tags || []) if (id && !ids.includes(id)) ids.push(id);
+    const language = lang() === "zh" ? "zh" : "en";
+    const labels = ids.map((id) => {
+      const def = defs.get(id);
+      let label = id;
+      if (def) {
+        const l = def.labels;
+        if (typeof l === "string") label = l;
+        else if (l && typeof l === "object") label = l[language] || l.en || l.zh || id;
+        else if (def.label) label = def.label;
+      }
+      return { label: String(label), primary: id === raw.primaryTag };
+    });
+    if (!labels.length) {
+      const difficultyKey = { easy: "difficultyEasy", intermediate: "difficultyIntermediate", hard: "difficultyHard" }[String(raw.difficulty || "").toLowerCase()];
+      if (difficultyKey) labels.push({ label: t(difficultyKey), primary: false });
+      if (raw.toPlay === "B" || raw.toPlay === "W") labels.push({ label: t(raw.toPlay === "B" ? "blackToPlay" : "whiteToPlay"), primary: false });
+    }
+    return labels;
+  }
   function renderBoardReportCard() {
     const s = app.session;
     if (!s || app.finished) return "";
+    if (app.store && app.store.settings && app.store.settings.showReport === false) return "";
     const puzzle = s.puzzle;
     const roles = inferRoles(puzzle);
     const attackerLabel = roles.attacker ? t(roles.attacker === "B" ? "roleBlack" : "roleWhite") : t("reportRoleUnclear");
@@ -5520,6 +5901,8 @@ ${oldText}`];
       }
     }
     const sgfText = buildInitialCropSgf(puzzle, geom, roles);
+    const rawProblem = PROBLEM_BY_ID.get(app.currentId);
+    const tags = reportTagLabels(rawProblem);
     return `<aside class="board-report" role="note" aria-label="${esc(t("reportBoard"))}">
     <div class="board-report-head">${esc(t("reportBoard"))}</div>
     <div class="board-report-row"><span>${esc(t("reportCropSize"))}</span><strong data-report="crop-size">${geom.cols} \xD7 ${geom.rows}</strong></div>
@@ -5531,6 +5914,10 @@ ${oldText}`];
     <div class="board-report-stones">
       <span class="board-report-stone"><i class="stone-dot b"></i>${esc(t("reportBlack"))} <strong data-report="black">${black}</strong></span>
       <span class="board-report-stone"><i class="stone-dot w"></i>${esc(t("reportWhite"))} <strong data-report="white">${white}</strong></span>
+    </div>
+    <div class="board-report-tags">
+      <span class="board-report-tags-label">${esc(t("reportTagsLabel"))}</span>
+      <span class="board-report-tag-list" data-report="tags">${tags.length ? tags.map((tag) => `<span class="board-report-tag${tag.primary ? " is-primary" : ""}">${esc(tag.label)}</span>`).join("") : `<span class="board-report-tag is-empty">${esc(t("reportTagsNone"))}</span>`}</span>
     </div>
     <label class="board-report-sgf-label" for="board-report-sgf">${esc(t("reportSgfLabel"))}</label>
     <textarea class="board-report-sgf" id="board-report-sgf" data-report="sgf" readonly rows="4" spellcheck="false" autocomplete="off" wrap="soft">${esc(sgfText)}</textarea>
@@ -5607,6 +5994,7 @@ ${oldText}`];
     }
     return `<aside class="side action-col">${fb}${answerCard}<div class="control-stack">${controls}</div>
     ${s.isSolved || s.engineActive || s.isWrongLine ? "" : `<p class="micro howto">${esc(t("shortcutsPlay"))}</p>`}
+    ${renderBoardReportCard()}
   </aside>`;
   }
   function renderDone() {
@@ -6005,6 +6393,115 @@ ${oldText}`];
     </div>
   </div>`;
   }
+  function makeVirtualId() {
+    let id;
+    do {
+      id = "virtual-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 7);
+    } while (virtualCollectionById(id));
+    return id;
+  }
+  function openVirtualModal(id = null) {
+    const existing = id ? virtualCollectionById(id) : null;
+    app.virtualDraft = existing ? { id: existing.id, name: existing.name, tags: [...existing.tags || []], match: existing.match || "any" } : { id: null, name: "", tags: [], match: "any" };
+    app.virtualError = "";
+    app.virtualSearch = "";
+    app.modal = "virtual";
+    render();
+  }
+  function saveVirtualDraft() {
+    const d = app.virtualDraft;
+    if (!d) return;
+    const name = String(d.name || "").replace(/\s+/g, " ").trim().slice(0, 60);
+    if (!name) {
+      app.virtualError = t("virtualNeedName");
+      render();
+      return;
+    }
+    const tags = [...new Set((d.tags || []).filter((tag) => typeof tag === "string" && tag))];
+    if (!tags.length) {
+      app.virtualError = t("virtualNeedTag");
+      render();
+      return;
+    }
+    if (virtualCollections().some((v) => v.id !== d.id && v.name.toLowerCase() === name.toLowerCase())) {
+      app.virtualError = t("virtualNameDup");
+      render();
+      return;
+    }
+    const existing = d.id ? virtualCollectionById(d.id) : null;
+    let vc;
+    if (existing) {
+      existing.name = name;
+      existing.tags = tags;
+      existing.match = d.match === "all" ? "all" : "any";
+      vc = existing;
+    } else {
+      vc = { id: makeVirtualId(), name, tags, match: d.match === "all" ? "all" : "any" };
+      app.store.settings.virtualCollections = [...virtualCollections(), vc];
+    }
+    saveStore2();
+    app.virtualDraft = null;
+    app.virtualError = "";
+    app.virtualSearch = "";
+    app.modal = "deck";
+    app.deckSet = vc.id;
+    render();
+  }
+  function deleteVirtualCollection(id) {
+    const vc = virtualCollectionById(id);
+    if (!vc) return;
+    if (!window.confirm(t("deleteVirtualConfirm", { name: vc.name }))) return;
+    app.store.settings.virtualCollections = virtualCollections().filter((v) => v.id !== id);
+    for (const p of Object.values(app.store.progress || {})) {
+      if (p && p.prefs && p.prefs.collection === id) p.prefs.collection = "all";
+    }
+    saveStore2();
+    if (app.deckSet === id) app.deckSet = null;
+    showToast(t("virtualDeleted"));
+    render();
+  }
+  function renderVirtualModal() {
+    const d = app.virtualDraft || { id: null, name: "", tags: [], match: "any" };
+    const selected = new Set(d.tags || []);
+    const query = String(app.virtualSearch || "").trim().toLowerCase();
+    const catalog = virtualTagCatalog();
+    const visible = catalog.filter((tag) => !query || tag.label.toLowerCase().includes(query) || tag.id.toLowerCase().includes(query));
+    const groups = [];
+    for (const tag of visible) {
+      let g = groups[groups.length - 1];
+      if (!g || g.facet !== tag.facet) {
+        g = { facet: tag.facet, tags: [] };
+        groups.push(g);
+      }
+      g.tags.push(tag);
+    }
+    const count = virtualCollectionProblems({ tags: d.tags || [], match: d.match || "any" }).length;
+    const groupHtml = groups.length ? groups.map((g) => `<div class="virtual-tag-group">
+      <div class="virtual-tag-facet">${esc(virtualFacetLabel(g.facet))}</div>
+      <div class="virtual-tag-list">${g.tags.map((tag) => `<button type="button" class="virtual-tag-chip${selected.has(tag.id) ? " is-selected" : ""}" data-action="virtual-toggle-tag" data-tag="${esc(tag.id)}" data-virtual-tag-label="${esc((tag.label + " " + tag.id).toLowerCase())}" aria-pressed="${selected.has(tag.id)}">${esc(tag.label)} <span>${tag.count}</span></button>`).join("")}</div>
+    </div>`).join("") : `<p class="micro">${esc(t("virtualNoTags"))}</p>`;
+    return `<div class="overlay" data-action="backdrop">
+    <div class="modal virtual-modal" role="dialog" aria-modal="true" aria-label="${esc(t(d.id ? "virtualEditTitle" : "virtualNewTitle"))}">
+      <div class="modal-head">
+        <div><h2>${esc(t(d.id ? "virtualEditTitle" : "virtualNewTitle"))}</h2><p class="modal-sub">${esc(t("virtualModalSub"))}</p></div>
+        <button class="icon-btn" data-action="virtual-cancel" aria-label="${esc(t("close"))}">\u2715</button>
+      </div>
+      <div class="form-row"><label for="virtual-name">${esc(t("virtualName"))}</label><input id="virtual-name" class="text-input" data-role="virtual-name" maxlength="60" value="${esc(d.name || "")}" placeholder="${esc(t("virtualNamePh"))}" autocomplete="off"></div>
+      <div class="form-row"><label>${esc(t("virtualMatchLabel"))}</label><div class="view-switch" role="group" aria-label="${esc(t("virtualMatchLabel"))}">
+        <button type="button" class="view-option${d.match !== "all" ? " is-active" : ""}" data-action="virtual-match" data-match="any" aria-pressed="${d.match !== "all"}">${esc(t("virtualMatchAny"))}</button>
+        <button type="button" class="view-option${d.match === "all" ? " is-active" : ""}" data-action="virtual-match" data-match="all" aria-pressed="${d.match === "all"}">${esc(t("virtualMatchAll"))}</button>
+      </div></div>
+      <p class="micro virtual-preview" data-virtual-preview>${esc(t("virtualPreview", { n: count }))}</p>
+      ${app.virtualError ? `<p class="form-error" data-virtual-error>${esc(app.virtualError)}</p>` : ""}
+      <input class="text-input virtual-search" data-role="virtual-search" value="${esc(app.virtualSearch || "")}" placeholder="${esc(t("virtualSearchPh"))}" aria-label="${esc(t("virtualSearchPh"))}" autocomplete="off">
+      <div class="virtual-tag-groups">${groupHtml}<p class="micro" data-virtual-no-match${groups.length ? " hidden" : ""}>${esc(t("virtualNoTags"))}</p></div>
+      <div class="modal-foot">
+        <button class="btn text" data-action="virtual-cancel">${esc(t("cancel"))}</button>
+        <button class="btn solid" data-action="virtual-save">${esc(t(d.id ? "virtualSaveEdit" : "virtualSaveNew"))}</button>
+      </div>
+    </div>
+  </div>`;
+  }
   function renderDeckModal() {
     const ts = now();
     const cards = prog().cards;
@@ -6017,6 +6514,9 @@ ${oldText}`];
         groups.push(g);
       }
       g.items.push(p);
+    }
+    for (const vc of virtualCollections()) {
+      groups.push({ set: vc.id, id: vc.id, title: vc.name, items: virtualCollectionProblems(vc), virtual: vc });
     }
     const cellFor = (p) => {
       const c = cards[p.id];
@@ -6034,6 +6534,7 @@ ${oldText}`];
   </div>`;
     const newButton = `<button type="button" class="btn soft small" data-action="open-editor">\uFF0B ${esc(t("editorNew"))}</button>`;
     const importButton = `<button type="button" class="btn soft small" data-action="open-import">${esc(t("importCollection"))}</button>`;
+    const virtualButton = `<button type="button" class="btn soft small" data-action="open-virtual">\uFF0B ${esc(t("virtualNew"))}</button>`;
     const closeButton = `<button type="button" class="icon-btn" data-action="close-modal" aria-label="${esc(t("close"))}">\u2715</button>`;
     const legend = `<div class="deck-legend">
     <span><i class="lg new"></i>${esc(t("deckLegendNew"))}</span>
@@ -6046,18 +6547,21 @@ ${oldText}`];
       const done = viewGroup.items.filter((p) => cards[p.id]).length;
       const isActive = active === viewGroup.id;
       const isImported = IMPORTED.some((c) => c.setId === viewGroup.id);
+      const isVirtual = !!viewGroup.virtual;
       return `<div class="overlay" data-action="backdrop">
       <div class="modal deck-modal" role="dialog" aria-modal="true" aria-label="${esc(t("deckTitle"))}">
         <div class="modal-head">
           <div>
             <button type="button" class="btn link small deck-back" data-action="deck-collections">\u2190 ${esc(t("deckBack"))}</button>
             <h2>${esc(viewGroup.title)}</h2>
-            <p class="modal-sub">${esc(t("deckSetMeta", { done, total: viewGroup.items.length }))}</p>
+            <p class="modal-sub">${esc(t("deckSetMeta", { done, total: viewGroup.items.length }))}${isVirtual ? ` \xB7 ${esc(t("virtualBadge"))}` : ""}</p>
+            ${isVirtual ? `<p class="micro virtual-criteria">${esc(virtualCriteriaText(viewGroup.virtual))}</p>` : ""}
           </div>
           <div class="modal-head-actions">
             <button type="button" class="btn soft small deck-train-btn${isActive ? " is-on" : ""}" data-action="train-set" data-set="${esc(viewGroup.id)}" aria-pressed="${isActive}">${isActive ? "\u2713 " : ""}${esc(isActive ? t("training") : t("trainSet"))}</button>
-            ${isImported ? `<button type="button" class="btn danger-ghost small" data-action="delete-imported" data-set="${esc(viewGroup.id)}">${esc(t("removeCollection"))}</button>` : ""}
+            ${isVirtual ? `<button type="button" class="btn soft small" data-action="edit-virtual" data-id="${esc(viewGroup.id)}">${icon("pencil", 16)} ${esc(t("editVirtual"))}</button><button type="button" class="btn danger-ghost small" data-action="delete-virtual" data-id="${esc(viewGroup.id)}">${esc(t("removeCollection"))}</button>` : isImported ? `<button type="button" class="btn danger-ghost small" data-action="delete-imported" data-set="${esc(viewGroup.id)}">${esc(t("removeCollection"))}</button>` : ""}
             ${importButton}
+            ${virtualButton}
             ${newButton}
             ${closeButton}
           </div>
@@ -6075,22 +6579,23 @@ ${oldText}`];
       const done = g.items.filter((p) => cards[p.id]).length;
       const isActive = active === g.id;
       const isImported = IMPORTED.some((c) => c.setId === g.id);
+      const isVirtual = !!g.virtual;
       return `<div class="collection-row-wrap">
       <button type="button" class="collection-row${isActive ? " is-active" : ""}" data-action="open-collection" data-set="${esc(g.id)}">
       <span class="collection-row-body">
         <span class="collection-row-title">${esc(g.title)}</span>
-        <span class="collection-row-meta">${esc(t("deckSetMeta", { done, total: g.items.length }))}</span>
+        <span class="collection-row-meta">${esc(t("deckSetMeta", { done, total: g.items.length }))}${isVirtual ? ` \xB7 ${esc(t("virtualBadge"))}` : ""}</span>
       </span>
       <span class="collection-row-side">${isActive ? `<span class="collection-row-badge">\u2713 ${esc(t("training"))}</span>` : ""}<span class="collection-row-arrow" aria-hidden="true">\u2192</span></span>
       </button>
-      ${isImported ? `<button type="button" class="icon-btn danger collection-remove" data-action="delete-imported" data-set="${esc(g.id)}" title="${esc(t("removeCollection"))}" aria-label="${esc(t("removeCollection") + ": " + g.title)}">\u2715</button>` : ""}
+      ${isVirtual ? `<button type="button" class="icon-btn" data-action="edit-virtual" data-id="${esc(g.id)}" title="${esc(t("editVirtual"))}" aria-label="${esc(t("editVirtual") + ": " + g.title)}">${icon("pencil", 16)}</button><button type="button" class="icon-btn danger collection-remove" data-action="delete-virtual" data-id="${esc(g.id)}" title="${esc(t("removeCollection"))}" aria-label="${esc(t("removeCollection") + ": " + g.title)}">\u2715</button>` : isImported ? `<button type="button" class="icon-btn danger collection-remove" data-action="delete-imported" data-set="${esc(g.id)}" title="${esc(t("removeCollection"))}" aria-label="${esc(t("removeCollection") + ": " + g.title)}">\u2715</button>` : ""}
     </div>`;
     }).join("");
     return `<div class="overlay" data-action="backdrop">
     <div class="modal deck-modal" role="dialog" aria-modal="true" aria-label="${esc(t("deckTitle"))}">
       <div class="modal-head">
         <div><h2>${esc(t("deckTitle"))}</h2><p class="modal-sub">${esc(t("deckPickCollection", { n: groups.length, total: PROBLEMS.length }))}</p></div>
-        <div class="modal-head-actions">${importButton}${newButton}${closeButton}</div>
+        <div class="modal-head-actions">${importButton}${virtualButton}${newButton}${closeButton}</div>
       </div>
       ${scopeRow}
       <div class="deck-collections">${rows}</div>
@@ -6159,6 +6664,27 @@ ${oldText}`];
         <button type="button" class="btn ghost" data-action="close-modal">${esc(t("cancel"))}</button>
         <button type="button" class="btn solid" data-action="import-run" ${canImport && !st.busy ? "" : "disabled"}>${esc(t("importRun", { n: stats2 ? stats2.accepted : 0 }))}</button>
       </div>
+    </div>
+  </div>`;
+  }
+  function renderChooseUserModal() {
+    const ts = now();
+    const rows = app.store.users.map((u) => {
+      const perf = performanceSummary(app.store.progress[u.id], ts);
+      const isActive = u.id === app.store.activeUserId;
+      return `<button type="button" class="user-row choose-user-row${isActive ? " is-active" : ""}" data-action="choose-user" data-id="${esc(u.id)}" data-user-id="${esc(u.id)}">
+      <span class="avatar" style="background:${esc(u.color)}">${esc(initialOf(u.name))}</span>
+      <span class="user-info">
+        <span class="user-name-line"><span class="user-row-name">${esc(u.name)}</span>${isActive ? `<span class="you-badge">${esc(t("currentUser"))}</span>` : ""}</span>
+        <span class="user-perf"><span>${esc(t("perfAttempts"))} ${perf.attempts}</span><span>${esc(t("perfCleanRate"))} ${esc(fmtPercent(perf.cleanRate))}</span></span>
+      </span>
+      <span class="btn soft small">${esc(t("chooseUserStart"))} \u2192</span>
+    </button>`;
+    }).join("");
+    return `<div class="overlay" data-action="backdrop">
+    <div class="modal choose-user-modal" role="dialog" aria-modal="true" aria-label="${esc(t("chooseUserTitle"))}">
+      <div class="modal-head"><div><h2>${esc(t("chooseUserTitle"))}</h2><p class="modal-sub">${esc(t("chooseUserSub"))}</p></div></div>
+      <div class="user-list">${rows}</div>
     </div>
   </div>`;
   }
@@ -6348,16 +6874,21 @@ ${oldText}`];
       <p class="micro">${esc(t("setViewHint"))}</p>
       <div class="form-row"><label for="set-theme">${esc(t("setTheme"))}</label><select id="set-theme" data-setting="theme">${themeOpts}</select></div>
       <p class="micro">${esc(t("setThemeHint"))}</p>
+      <div class="form-row"><label for="set-report-on">${esc(t("setShowReport"))}</label><label class="engine-toggle"><input type="checkbox" id="set-report-on" data-setting="showReport"${s.showReport !== false ? " checked" : ""}><span>${esc(s.showReport !== false ? t("engineOn") : t("engineOff"))}</span></label></div>
+      <p class="micro">${esc(t("setShowReportHint"))}</p>
       <hr class="sep">
       <h3>${esc(t("engineSection"))}</h3>
-      <div class="form-row"><label for="set-engine-on">${esc(t("engineEnable"))}</label><label class="engine-toggle"><input type="checkbox" id="set-engine-on" data-setting="engineEnabled"${eng.enabled ? " checked" : ""}><span>${esc(eng.enabled ? t("engineOn") : t("engineOff"))}</span></label></div>
+      <div class="form-row"><label for="set-engine-on">${esc(t("engineEnable"))}</label><label class="engine-toggle"><input type="checkbox" id="set-engine-on" data-setting="engineEnabled"${eng.enabled ? " checked" : ""}${app.engineChecking ? " disabled" : ""}><span>${esc(app.engineChecking ? t("engineCheckingLabel") : eng.enabled ? t("engineOn") : t("engineOff"))}</span></label></div>
       <p class="micro">${esc(t("engineEnableHint"))}</p>
+      ${app.engineEnableError ? `<p class="form-error" data-engine-enable-error>${esc(app.engineEnableError)}</p>` : ""}
+      ${app.engineTestMessage ? `<p class="micro engine-test-ok" data-engine-test-ok>${esc(app.engineTestMessage)}</p>` : ""}
       <div class="engine-fields">
         <div class="form-row"><label for="set-engine-path">${esc(t("enginePath"))}</label><input id="set-engine-path" class="text-input" data-engine-field="path" value="${esc(eng.path || "")}" spellcheck="false" autocomplete="off"></div>
         <div class="form-row"><label for="set-engine-model">${esc(t("engineModel"))}</label><input id="set-engine-model" class="text-input" data-engine-field="model" value="${esc(eng.model || "")}" spellcheck="false" autocomplete="off"></div>
         <div class="form-row"><label for="set-engine-config">${esc(t("engineConfig"))}</label><input id="set-engine-config" class="text-input" data-engine-field="config" value="${esc(eng.config || "")}" spellcheck="false" autocomplete="off"></div>
         <div class="form-row"><label for="set-engine-visits">${esc(t("engineVisits"))}</label><input id="set-engine-visits" class="text-input engine-number" type="number" min="1" max="100000" step="1" data-engine-field="maxVisits" value="${esc(eng.maxVisits ?? 100)}"></div>
         <p class="micro engine-status" data-engine-status data-state="${esc(app.engineStatus && app.engineStatus.state || "idle")}">${esc(engineStatusText())}</p>
+        <div class="btn-row engine-test-row"><button class="btn soft small" data-action="test-engine" ${app.engineChecking ? "disabled" : ""}>${esc(t(app.engineChecking ? "engineTesting" : "engineTestBtn"))}</button></div>
         <p class="micro">${esc(t("engineDefaultsNote"))}</p>
       </div>
       <hr class="sep">
@@ -6392,8 +6923,7 @@ ${oldText}`];
     ${finished ? renderDone() : renderBoardColumn()}
     ${finished ? "" : renderSide()}
   </main>
-  ${finished ? "" : renderBoardReportCard()}
-  ${app.modal === "editor" ? renderEditorModal() : app.modal === "deck" ? renderDeckModal() : app.modal === "settings" ? renderSettingsModal() : app.modal === "users" ? renderUsersModal() : app.modal === "performance" ? renderPerformanceModal() : app.modal === "leaderboard" ? renderLeaderboardModal() : app.modal === "import" ? renderImportModal() : ""}
+  ${app.modal === "choose-user" ? renderChooseUserModal() : app.modal === "virtual" ? renderVirtualModal() : app.modal === "editor" ? renderEditorModal() : app.modal === "deck" ? renderDeckModal() : app.modal === "settings" ? renderSettingsModal() : app.modal === "users" ? renderUsersModal() : app.modal === "performance" ? renderPerformanceModal() : app.modal === "leaderboard" ? renderLeaderboardModal() : app.modal === "import" ? renderImportModal() : ""}
   ${app.toast ? `<div class="toast" role="status">${esc(app.toast.text)}</div>` : ""}
   <footer class="footer">
     <span class="footer-who"><span class="avatar avatar-sm" style="background:${esc(u.color)}">${esc(initialOf(u.name))}</span><span>${esc(t("currentUserLabel"))}: <strong>${esc(u.name)}</strong></span></span>
@@ -6451,7 +6981,7 @@ ${oldText}`];
       const action = el.dataset.action;
       if (action === "backdrop") {
         if (target === el) {
-          if (app.modal === "editor") return;
+          if (app.modal === "editor" || app.modal === "choose-user") return;
           app.modal = null;
           render();
         }
@@ -6465,12 +6995,47 @@ ${oldText}`];
           break;
         case "open-collection": {
           const id = el.dataset.set;
-          if (id && PROBLEMS.some((p) => p.set === id)) {
+          if (id && (PROBLEMS.some((p) => p.set === id) || virtualCollectionById(id))) {
             app.deckSet = id;
             render();
           }
           break;
         }
+        case "open-virtual":
+          openVirtualModal();
+          break;
+        case "edit-virtual":
+          openVirtualModal(el.dataset.id);
+          break;
+        case "delete-virtual":
+          deleteVirtualCollection(el.dataset.id);
+          break;
+        case "virtual-toggle-tag": {
+          const d = app.virtualDraft;
+          if (!d) break;
+          const tag = el.dataset.tag;
+          if (!tag) break;
+          d.tags = Array.isArray(d.tags) ? d.tags : [];
+          d.tags = d.tags.includes(tag) ? d.tags.filter((x) => x !== tag) : [...d.tags, tag];
+          app.virtualError = "";
+          render();
+          break;
+        }
+        case "virtual-match": {
+          if (!app.virtualDraft) break;
+          app.virtualDraft.match = el.dataset.match === "all" ? "all" : "any";
+          app.virtualError = "";
+          render();
+          break;
+        }
+        case "virtual-save":
+          saveVirtualDraft();
+          break;
+        case "virtual-cancel":
+          app.modal = "deck";
+          app.virtualError = "";
+          render();
+          break;
         case "deck-collections":
           app.deckSet = null;
           render();
@@ -6590,6 +7155,9 @@ ${oldText}`];
         case "switch-user":
           switchToUser(el.dataset.id);
           break;
+        case "choose-user":
+          switchToUser(el.dataset.id);
+          break;
         case "add-user":
           submitNewUser();
           break;
@@ -6614,8 +7182,10 @@ ${oldText}`];
           if (!id) break;
           const picked = PROBLEM_BY_ID.get(id);
           const curScope = activeCollection();
-          if (picked && curScope !== picked.set) {
-            prog().prefs.collection = picked.set;
+          const deckVirtual = app.deckSet ? virtualCollectionById(app.deckSet) : null;
+          const targetScope = deckVirtual ? app.deckSet : picked && picked.set;
+          if (picked && targetScope && curScope !== targetScope) {
+            prog().prefs.collection = targetScope;
             app.skipped.clear();
             app.roundDone.clear();
             saveStore2();
@@ -6625,7 +7195,7 @@ ${oldText}`];
         }
         case "train-set": {
           const id = el.dataset.set === "all" ? "all" : el.dataset.set;
-          if (id !== "all" && !PROBLEMS.some((p) => p.set === id)) break;
+          if (id !== "all" && !PROBLEMS.some((p) => p.set === id) && !virtualCollectionById(id)) break;
           prog().prefs.collection = id;
           app.skipped.clear();
           app.roundDone.clear();
@@ -6657,6 +7227,9 @@ ${oldText}`];
           break;
         case "engine-resign":
           doResign();
+          break;
+        case "test-engine":
+          testEngine();
           break;
         case "skip":
         case "next-problem":
@@ -6792,13 +7365,22 @@ ${oldText}`];
         if (key === "theme" && !["light", "medium", "dark"].includes(val)) val = "light";
         if (key === "language" && !["auto", "zh", "en"].includes(val)) val = "auto";
         if (key === "pickMode" && !["sequence", "random"].includes(val)) val = "sequence";
-        if (key === "collection" && val !== "all" && !PROBLEMS.some((p) => p.set === val)) val = "all";
+        if (key === "collection" && val !== "all" && !PROBLEMS.some((p) => p.set === val) && !virtualCollectionById(val)) val = "all";
         if (key === "engineEnabled") {
+          if (app.engineChecking) {
+            render();
+            return;
+          }
           if (!app.store.settings.engine) app.store.settings.engine = {};
-          app.store.settings.engine.enabled = val === true;
+          if (val === true) {
+            enableEngineAfterCheck();
+            return;
+          }
+          app.store.settings.engine.enabled = false;
+          app.engineEnableError = "";
+          app.engineTestMessage = "";
           saveStore2();
           render();
-          scheduleEngineStatusCheck(0);
           return;
         }
         if (key === "newPerDay") prog().prefs.newPerDay = NEW_OPTIONS.includes(val) ? val : 10;
@@ -6826,6 +7408,31 @@ ${oldText}`];
       }
     });
     document.addEventListener("input", (e) => {
+      if (app.modal === "virtual" && e.target && e.target.dataset) {
+        const role = e.target.dataset.role;
+        if (role === "virtual-name") {
+          if (app.virtualDraft) app.virtualDraft.name = e.target.value;
+          return;
+        }
+        if (role === "virtual-search") {
+          app.virtualSearch = e.target.value;
+          const q = String(app.virtualSearch || "").trim().toLowerCase();
+          let anyVisible = false;
+          for (const group of document.querySelectorAll(".virtual-tag-group")) {
+            let groupVisible = false;
+            for (const chip of group.querySelectorAll("[data-virtual-tag-label]")) {
+              const show = !q || String(chip.dataset.virtualTagLabel || "").includes(q);
+              chip.hidden = !show;
+              if (show) groupVisible = true;
+            }
+            group.hidden = !groupVisible;
+            if (groupVisible) anyVisible = true;
+          }
+          const none = document.querySelector("[data-virtual-no-match]");
+          if (none) none.hidden = anyVisible;
+          return;
+        }
+      }
       if (app.modal === "import" && app.importState && e.target && e.target.dataset && e.target.dataset.importField) {
         const field2 = e.target.dataset.importField;
         if (field2 === "title") app.importState.title = e.target.value;
@@ -6844,7 +7451,14 @@ ${oldText}`];
         } else return;
         saveStore2();
         app.engineStatus = { state: "idle", detail: "" };
+        app.engineEnableError = "";
+        app.engineTestMessage = "";
+        const errEl = document.querySelector("[data-engine-enable-error]");
+        if (errEl) errEl.remove();
+        const okEl = document.querySelector("[data-engine-test-ok]");
+        if (okEl) okEl.remove();
         updateEngineStatusDom();
+        updateEngineBadgeDom();
         scheduleEngineStatusCheck(600);
         return;
       }
@@ -6906,7 +7520,7 @@ ${oldText}`];
       if (tag === "SELECT") return;
       const k = e.key.toLowerCase();
       if (e.key === "Escape") {
-        if (app.modal) {
+        if (app.modal && app.modal !== "choose-user") {
           app.modal = null;
           render();
         }
@@ -7056,7 +7670,13 @@ ${oldText}`];
         };
       }
     };
-    startNext();
+    if (app.store.users.length > 1) {
+      app.modal = "choose-user";
+      render();
+    } else {
+      startNext();
+    }
+    if (engineEnabled()) checkEngineStatus();
     connectLiveSignal();
     setInterval(() => {
       if (app.modal || app.currentId) return;

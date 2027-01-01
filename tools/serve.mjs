@@ -119,6 +119,21 @@ export function startServer(port = 0, options = {}) {
       })
     }
   }
+  async function handleEngineTest(req, res) {
+    if (!originAllowed(req)) { sendJson(res, 403, { ok: false, error: 'forbidden origin' }); return }
+    try {
+      const body = await readJsonBody(req)
+      const result = await engineService.test(body)
+      sendJson(res, 200, result)
+    } catch (e) {
+      sendJson(res, e && e.status ? e.status : 400, {
+        ok: false,
+        code: (e && e.code) || 'engine-error',
+        error: (e && e.message) || String(e),
+        gtpLog: Array.isArray(e && e.gtpLog) ? e.gtpLog : undefined,
+      })
+    }
+  }
   const notifyLive = () => {
     if (!onLiveClients) return
     try { onLiveClients(liveClients.size) } catch (e) { /* ignore listener errors */ }
@@ -141,6 +156,11 @@ export function startServer(port = 0, options = {}) {
         if (engineService && u.pathname === '/__engine/score') {
           if (req.method !== 'POST') { sendJson(res, 405, { ok: false, error: 'POST required' }); return }
           handleEngineScore(req, res)
+          return
+        }
+        if (engineService && u.pathname === '/__engine/test') {
+          if (req.method !== 'POST') { sendJson(res, 405, { ok: false, error: 'POST required' }); return }
+          handleEngineTest(req, res)
           return
         }
         // Local-only puzzle authoring API (the in-app editor's "Save to Library").

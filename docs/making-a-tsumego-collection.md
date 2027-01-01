@@ -1,6 +1,6 @@
 # How to make your own tsumego collection
 
-A practical guide for Tsumego Trainer · last checked against v0.3.5
+A practical guide for Tsumego Trainer · last checked against v0.3.13
 
 This guide takes you from a folder of SGF files to a playable, shareable collection.
 The short version is: **make valid SGF puzzles → import them → check them → (optionally)
@@ -329,9 +329,9 @@ tree and not derived from comments. Treat them as editorial metadata.
   `taxonomy.json` (stable ids, Chinese/English labels, aliases). See
   [portable-bundles.md](portable-bundles.md) for the schema.
 - When a portable collection is imported with `tools/import-collection.mjs`, these fields are
-  preserved in the manifest and are available for future filtering. **The current app UI does
-  not yet have a tag editor or tag-filter controls** — this is preparation for future
-  filtering, not a visible feature today.
+  preserved in the manifest and can be used by **Library → ＋ Virtual collection**, which
+  filters tags across all problem folders. There is still no standalone tag-editor UI —
+  edit the metadata files before importing if the source labels need changing.
 - **The source's sub-folder names are editorial tags too.** If a collection organises
   problems into themed folders (for example a Go problem book with chapters such as
   `01 扑与倒扑的手筋`, `12 脱骨手筋`, `29 金柜角与类似形`), turn each folder into one
@@ -453,7 +453,7 @@ no analytics, accounts or server; progress is per-browser `localStorage`.
 | App says “Problem data not found” | `problems/problems-data.js` is missing. Re-run your importer (or restore the dataset). |
 | My custom set makes `npm run e2e` skip | e2e is keyed to the exact 420-problem Go Game Guru sample set. Use `npm test`; e2e covers the standard sample. |
 | `--limit` imported fewer than I asked | `--limit` is a maximum: fewer matches means all matches are imported. That is normal. |
-| Tag filters are missing | Tags are stored in the data format but the current UI does not expose tag filtering yet. |
+| Tag filters are missing | Use **Library → ＋ Virtual collection** to filter imported tags across folders. There is no standalone tag editor yet. |
 
 More detail on importer options, `--add` merging and adapting other SGF conventions:
 [adding-puzzle-collections.md](adding-puzzle-collections.md).

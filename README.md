@@ -35,7 +35,7 @@ accounts, no external requests.
   unseen new problems, 25% from the review pool weighted toward problems with more
   mistakes; new problems still respect the daily allowance.
 - **Who & version**: the footer always shows the active user (avatar + name) and
-  “Tsumego Trainer v0.3.5”; the header keeps the user chip; Settings shows the
+  “Tsumego Trainer v0.3.13”; the header keeps the user chip; Settings shows the
   version too.
 - **Bilingual UI with a top-bar toggle**: in the top-right action group, next to
   **Library** and **Settings**, there is a **中文 | EN** segmented language switch —
@@ -230,22 +230,23 @@ board footer:  [ 局部 | 全盘 ]        H · U · S
 | **下一题 / Next problem** | While solving the action column has a **下一题 / Next problem** button: it leaves the card for later in this round without recording a rating. After solving, the rating panel gains a full-width **下一题 →** button under the four ratings; if no rating was chosen it records the attempt as **Good** (sub-label “未评价按「会了」记录 / unrated → counts as Good”). Skipped cards come back via **Restart this round** on the done screen. |
 | **Collections** | 420 **Go Game Guru Weekly Go Problems** in three collections — **Easy**, **Intermediate**, **Hard** (140 each). Bank order walks Easy → Intermediate → Hard; the library shows the three groups separately. |
 | **Training collection** | **Library** opens a vertical **collection-selection list**. Choose a collection to see a page with only that collection's puzzle grid; its back link returns to the list. **Train this set** there restricts the Next-problem queue (bank order or random), due/new counts and progress to that collection. **All collections** restores the whole bank; the same choice is in **Settings → Training collection**. The daily new-problem allowance stays shared across the bank. Picking any card in the Library **also makes its collection the training collection**, even when the current scope is All collections (saved per user) — so after rating, the next problem stays in that collection. Use the scope row’s **All collections** link or Settings to return to the whole bank. |
+| **Virtual collections** | **Library → ＋ Virtual collection**: build a named collection by filtering **tags across all problem folders**. Pick tags from imported taxonomies plus the shared side-to-play and difficulty tags, choose **Any** or **All**, see a live matching count, then save. Virtual collections appear in the Library and Settings training-collection picker, can be trained like a real set, edited (name/tags/match) or deleted. Definitions are stored in `settings.virtualCollections`; membership is computed live, so new/removed problems and tags update the result. |
 | **Puzzle editor** | **Library → ＋ New puzzle**: set up stones, record moves and variations, comment, mark **Correct / Also correct**, live-validate against the importer rules, then **Save to Library** (local `npm start`/launcher: appends the SGF to `problems/`) or **Download SGF**. Black to play, 19×19, new puzzles only; static hosting has download only. Not a full SGF editor (use MultiGo Neo for markup/arbitrary properties). |
 | **Import collection** | **Library → Import collection**: pick a folder of `.sgf` files (recursive; UTF-8, GBK/GB18030 or Big5 is detected). In-browser preview with accepted/skipped counts and reasons, editable collection name/id, and two profiles: **Strict** (existing success-marked answer trees) or **Answer lines** (keep the main line, add a `Correct` marker; White-to-play accepted). Sub-folder names become `theme` tags and each problem's `primaryTag`; side/goal/difficulty tags are added for future filtering. Imported sets are stored in this browser's **IndexedDB**, appear in the Library and are playable — no Node/server/upload. |
 | **Library** | Library modal: first a **collection-selection list**; opening a collection shows a page with only that collection's numbered cells, coloured by state — not seen / learning / due / scheduled — click to practise. |
 | **Info panel** | Set & number, side to play, original task comment (`黑先白死` …), mistakes & hints this attempt, next review date, deck progress, today's solved / clean solvers / streak. |
 | **Board view** | Cropped “Local” view around the stones (better on phones) or the full 19×19 board. Both options are always shown as a segmented switch **[ Local | Full board ]**; the dark highlighted option is the current state, the other stays visible as the next option you can click. Coordinates use Go letters (no I) and row numbers from 19. |
-| **Board report** | Small fixed card in the lower-right corner while a puzzle is on screen: **Cropped board size** (the current orientation's crop cols × rows; still reported when Full-board view is on), **inferred attacker/defender** with the inference basis, live black/white stone counts, and a read-only **SGF** textbox generated from the **initial setup only** — it does not change as moves are played. `SZ` is the crop size, and `AB`/`AW` use crop-local coordinates in the displayed orientation. The SGF also has `KM` for the attacker-to-defender komi: `RoundUp((crop area / 2) + 0.5)`; it is positive when White defends, negative when Black defends (SGF's KM is normally White's komi), and positive by default when the role is unclear. Role inference prefers the task text, then outcome wording in success comments, then the setup-stone majority; it says **Unclear** when tied or ambiguous. Below the SGF box, a second read-only **GTP console** textbox shows the latest engine transcript (`clear_board`, `loadsgf`, `play …`, `genmove …`, `final_score`, `kata-raw-nn …`) and engine error lines for the current engine action. The card is pointer-transparent except for the selectable textboxes, hidden on the done screen, and covered by modals. |
-| **KataGo engine (optional)** | **Settings → KataGo engine**: enable/disable, executable, model, GTP config and visits per move. When on, a **KataGo On** badge appears in the top bar; a legal move **outside the SGF tree** hands the other side to KataGo over GTP. Recorded correct lines and recorded wrong/refutation lines still use the SGF flow. In an engine game, **Pass** twice ends play and **final_score** determines whether you or KataGo wins (or a draw); **Resign** ends immediately. If the engine is unavailable or fails, the normal trainer behaviour remains. Local `npm start`/launcher only. |
+| **Board report** | Small card in the sidebar below the controls (in the normal page flow, so it scrolls with the app) while a puzzle is on screen: **Cropped board size** (the current orientation's crop cols × rows; still reported when Full-board view is on), **inferred attacker/defender** with the inference basis, live black/white stone counts, **tags** (imported taxonomy labels with the primary tag highlighted; untagged built-ins fall back to difficulty and side to play), and a read-only **SGF** textbox generated from the **initial setup only** — it does not change as moves are played. `SZ` is the crop size, and `AB`/`AW` use crop-local coordinates in the displayed orientation. The SGF also has `KM` for the attacker-to-defender komi: `RoundUp((crop area / 2) + 0.5)`; it is positive when White defends, negative when Black defends (SGF's KM is normally White's komi), and positive by default when the role is unclear. Role inference prefers the task text, then outcome wording in success comments, then the setup-stone majority; it says **Unclear** when tied or ambiguous. Below the SGF box, a second read-only **GTP console** textbox shows the latest engine transcript (`clear_board`, `loadsgf`, `play …`, `genmove …`, `final_score`, `kata-raw-nn …`) and engine error lines for the current engine action. The card can be turned on/off at **Settings → Board report card**. It stays in the page flow, hidden on the done screen, and covered by modals. |
+| **KataGo engine (optional)** | **Settings → KataGo engine**: enable/disable, executable, model, GTP config and visits per move. When on, a compact **🤖** indicator appears in the top bar; a legal move **outside the SGF tree** hands the other side to KataGo over GTP. Recorded correct lines and recorded wrong/refutation lines still use the SGF flow. In an engine game, **Pass** twice ends play and **final_score** determines whether you or KataGo wins (or a draw); **Resign** ends immediately. Enabling checks files and the local server; **Test engine** tests a real startup (GTP name/version). If the engine is unavailable or fails, the normal trainer behaviour remains. Local `npm start`/launcher only. |
 | **8 forms** | Each presentation draws one of the 8 dihedral orientations of the problem (“4 corners, 8 variations”): original form **23%**, each of the other 7 forms **11%**. The active orientation is shown in the info panel as “Form X / 8” / “形态 X / 8”. |
 | **Bilingual UI** | English + 简体中文, switchable at any time with the **中文 | EN** toggle in the top bar action group next to **Library** and **Settings** (the highlighted option is the current language). Stored in `settings.language`; Settings → Language also offers Auto / 中文 / English. Problem comments stay in their original language. |
 | **Themes** | **Settings → Theme**: **Light** (default warm paper), **Medium** (mid-tone warm paper with softened cards) or **Dark** (deep green-charcoal, warm ivory text, brighter teal accents). Device-wide, saved as `settings.theme`; applies immediately to the whole UI. The wooden board and stones keep their colours in every theme. |
-| **Users** | Header user chip → Users modal: list of local players with mini performance, **add & switch**, inline **rename** (non-empty, ≤24 chars, unique names), **delete** with confirmation. Deleting the active user switches to a neighbour; deleting the last one creates a fresh default user. |
+| **Users** | Header user chip → Users modal: list of local players with mini performance, **add & switch**, inline **rename** (non-empty, ≤24 chars, unique names), **delete** with confirmation. Deleting the active user switches to a neighbour; deleting the last one creates a fresh default user. At startup, if more than one player is registered, a required **Choose a player** dialog appears before the puzzle; choosing a player switches to that profile and starts their queue. |
 | **Performance** | “Performance →” opens the current user’s report: problems seen, attempts, clean solves/rate, average time, hints, mistakes, answers shown, active days, self-rating distribution, last 10 attempts. |
 | **Leaderboard** | Top-bar **Leaderboard** button (also in the Users and Performance modals) opens a table of all local profiles: rank, player (current user highlighted), distinct problems solved out of the current bank, clean rate, current streak and attempts. Ranked by solved; ties go to higher clean rate → longer current streak → more attempts → profile order. Scoped to the whole bank, not the current training collection. |
 | **Next-problem policy** | Per-user setting in Settings: **Bank order** (eligible cards in problem-number order) or **Random** (75% unseen new problems; 25% review pool = due cards + mistake-heavy cards, weighted by `1 + mistakes`). New problems still respect the daily allowance; skipped cards are never picked; a pool that is empty falls back to the other. |
-| **Settings** | Every user’s daily new problems (5/10/15/20/30/50/All; per user), next-problem policy, theme, language, board view, **KataGo engine configuration** (off by default; local only), manage users, **backup export** (JSON, all users), **backup import**, reset the current user’s progress. |
-| **Who & version** | Footer: active user (avatar + name) + “Tsumego Trainer v0.3.5”; header user chip; Settings footer shows the version. `src/version.js` is the single source (`APP_NAME`, `APP_VERSION`), kept in sync with `package.json` by test. |
+| **Settings** | Every user’s daily new problems (5/10/15/20/30/50/All; per user), next-problem policy, theme, language, board view, **board report card on/off**, **KataGo engine configuration** (off by default; local only), manage users, **backup export** (JSON, all users), **backup import**, reset the current user’s progress. |
+| **Who & version** | Footer: active user (avatar + name) + “Tsumego Trainer v0.3.13”; header user chip; Settings footer shows the version. `src/version.js` is the single source (`APP_NAME`, `APP_VERSION`), kept in sync with `package.json` by test. |
 | **Keyboard** | `H` hint · `U` undo · `S` show answer · `1`–`4` rate after solving · `Esc` close dialog |
 | **Responsive** | Three columns on desktop, single column on phones; no horizontal overflow at 390 px. |
 
@@ -460,8 +461,9 @@ The local app can let **KataGo take the other side** when your response leaves t
 stored SGF lines. It is **off by default** and configured in **Settings → KataGo
 engine**: enable/disable, KataGo executable, model file, GTP config file and visits per
 move. The defaults point at this device's `C:/katago/...` installation; change the
-paths on another machine. The app checks those files and shows whether KataGo was
-found.
+paths on another machine. When enabling, the app checks the files and the local
+engine bridge: missing files or an unreachable server keep the setting off with an
+inline error. **Test engine** starts KataGo and asks its GTP name/version.
 
 - **Local only.** The bridge is served by `tools/serve.mjs` (`npm start` or
   `Start Tsumego.bat`). A static `dist/` deployment has no engine endpoints and falls
@@ -473,9 +475,11 @@ found.
   every further user move goes through KataGo. Your move appears immediately on the
   board while KataGo thinks; the board-top chip shows “KataGo (White) is thinking…”
   and then “Your turn (Black)”, so only the opponent's reply is automatic.
-- **On-screen indicator.** While the engine setting is on, the top bar shows a small
-  **KataGo On** pill with a green dot; clicking it opens Settings → KataGo engine.
-  The pill disappears when the engine is switched off.
+- **On-screen indicator.** While the engine setting is on, the top bar shows a compact
+  emoji pill reflecting actual availability: **🤖** when ready, **⏳** while checking,
+  or **⚠️** when unavailable; hover/aria text explains the state and clicking opens
+  Settings → KataGo engine. It disappears when the engine is switched off. A failed
+  engine request flips it to unavailable.
 - **Protocol.** The browser sends the generated cropped initial-position SGF (`SZ`,
   `KM`, `PL`, `AB`/`AW`) and the moves played. The server starts one persistent
   KataGo **GTP** process, writes the SGF to a temp file, sends `loadsgf`, replays the
@@ -494,16 +498,17 @@ found.
   `final_score` (using the rules from the GTP config — the default config is
   tromp-taylor — and the generated SGF's signed `KM`) and maps the returned B/W
   winner to you or KataGo. A `resign` result from KataGo counts as your win; your
-  own Resign counts as a KataGo win. The result card shows **You win!**, **KataGo
-  wins** or **Draw**, the reason, and the final score when there was one. After the
-  score the app also reads KataGo's `whiteOwnership` output and removes stones that
-  are dead by ownership from the locked board, noting the count on the result card.
-  The board is then locked and the other controls reduce to **Next problem**.
-  Engine-game results are not added to the SRS rating history.
+  own Resign counts as a KataGo win. When KataGo wins, the result card only says
+  **Black wins** or **White wins**; otherwise it shows **You win!** or **Draw** with
+  the reason and final score. After the score — or after a resignation — the app
+  reads KataGo's signed `whiteOwnership` output (+1 White, −1 Black) and removes
+  stones that are dead by ownership from the locked board. The board is then locked
+  and the other controls reduce to **Next problem**. Engine-game results are not added
+  to the SRS rating history.
 - **Fallback.** If the engine is off, its files are missing, the local server is
   unreachable, or a request fails before the engine game starts, the ordinary trainer
   flow is used (recorded branches follow SGF refutation lines; off-tree moves get the
-  normal wrong-move message). If an already-active engine game loses its
+  normal wrong-move message) and a toast explains that KataGo was unavailable. If an already-active engine game loses its
   engine, an error card is shown and the position is left unchanged so the move can
   be retried.
 
@@ -606,8 +611,8 @@ name/id, and choose the same `strict` / `answer-line` profiles. Sub-folder names
 `theme` tags + each problem's `primaryTag` (plus `side-*`, `goal-*`, `level-*` tags
 derived from the prompt when available); the taxonomy is saved with the collection.
 Imported data stays in this browser's IndexedDB (not in `problems/`), survives reloads,
-and merges with the built-in set in the Library. There is no tag-filter UI yet; tags
-are stored for future filtering.
+and merges with the built-in set in the Library. **Library → ＋ Virtual collection** can
+filter by these tags across all sets; there is no standalone tag-editor UI yet.
 
 **Unknown placeholders (Answer-lines imports):** extra non-main variation lines are not
 discarded silently — each is stored on the problem as
@@ -735,7 +740,7 @@ view, coordinates, markers, ghost stone). `tools/stubs/*` only stub `fs`/`jschar
 
 ```powershell
 npm test              # unit tests (node --test)
-npm run e2e           # 285 real-browser checks in headless Chrome/Edge (needs the sample data)
+npm run e2e           # 303 real-browser checks in headless Chrome/Edge (needs the sample data)
 npm run verify:live   # real Windows launcher lifecycle check (needs the sample data)
 node tools/shot.mjs preview/x.png 1440 1100   # quick screenshot
 ```
@@ -764,7 +769,7 @@ solving an imported converted puzzle, **selecting a problem adopting its collect
 the persisted training scope** (after rating, the next problem stays in the imported
 collection), and removing an imported collection (only imported rows have a Remove
 button; its problems and saved progress are cleared, the scope falls back to All, and
-the removal survives a reload). It also exercises the **Theme** setting: Light default, Medium and Dark applied immediately and saved, colour checks, and switching back to Light; that the goban border lines are thicker than inner grid lines; and the **Leaderboard** (top-bar button, ranked rows, solved count, current-user highlight, ranking note, Escape to close). It also covers the **board report** (cropped size, stone counts, role inference, read-only initial SGF and signed komi, GTP console), **interactive refutation lines** (user plays their own moves, X/Retry only at the end), and the **KataGo setting** (off by default, config fields, on/off badge; no real model is started).
+the removal survives a reload). It also exercises the **Theme** setting: Light default, Medium and Dark applied immediately and saved, colour checks, and switching back to Light; that the goban border lines are thicker than inner grid lines; and the **Leaderboard** (top-bar button, ranked rows, solved count, current-user highlight, ranking note, Escape to close). It also covers the **board report** (cropped size, stone counts, role inference, read-only initial SGF and signed komi, GTP console), **interactive refutation lines** (user plays their own moves, X/Retry only at the end), and the **KataGo setting** (off by default, config fields, on/off badge; no real model is started). It also covers the **virtual-collection builder** (tag matching, live count, training, deletion), the **startup player chooser** for multiple local profiles, and the **board-report card toggle**.
 
 **Data-dependent tests.** The public repo has no puzzle set, so suites that need
 `problems/problems-data.js` are **skipped automatically**: `tests/data.test.mjs`,
@@ -831,7 +836,7 @@ static host. No build step or server is required there. Things to keep in mind:
   the Node portable-bundle tools for now. Per-imported-collection credits are not shown
   in the footer/About (the built-in Go Game Guru credit stays). There is no browser
   ZIP/portable-bundle import yet; the picker needs folder input support
-  (Chrome/Edge/Firefox). Tag-filter controls are still future work. `Unknown`
+  (Chrome/Edge/Firefox). Virtual collections provide tag-based filtering; a full tag editor is still future work. `Unknown`
   placeholders (extra variation lines, missing prompt) are stored but there is no
   variation editor yet, and unknown variation lines are not accepted as answers while
   unresolved.
