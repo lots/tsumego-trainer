@@ -19,6 +19,7 @@ import { chooseNextId } from './selection.js'
 import { APP_NAME, APP_VERSION } from './version.js'
 import { inferRoles } from './role-inference.js'
 import { signedKomiForCrop } from './komi.js'
+import { outsideFortificationCodes } from './crop-fortify.js'
 import { buildImportedCollection, SET_ID_RE, suggestSetId } from './collection-core.js'
 import { loadImportedCollections, saveImportedCollection, deleteImportedCollection } from './user-collections.js'
 import {
@@ -779,7 +780,7 @@ function buildEnginePosition(s, geom, extraMoves = []) {
   }
   for (const h of s.history) add(h.move)
   for (const mv of extraMoves) add(mv)
-  return { sgfText: buildInitialCropSgf(s.puzzle, geom, inferRoles(s.puzzle)), moves }
+  return { sgfText: buildInitialCropSgf(s.puzzle, geom, inferRoles(s.puzzle), { forEngine: true }), moves }
 }
 
 async function postEngineJson(path, body) {
@@ -1473,7 +1474,7 @@ function renderBoardColumn() {
   </section>`
 }
 
-function buildInitialCropSgf(puzzle, geom, roles) {
+function buildInitialCropSgf(puzzle, geom, roles, options = {}) {
   const initialMap = Array.from({ length: puzzle.size }, () => new Array(puzzle.size).fill(0))
   for (const stone of puzzle.setup) initialMap[stone.y][stone.x] = stone.color === 'B' ? 1 : -1
   const setupMap = transformSignMap(initialMap, app.form, puzzle.size)
@@ -1491,6 +1492,19 @@ function buildInitialCropSgf(puzzle, geom, roles) {
   const sizeLabel = geom.cols === geom.rows ? String(geom.cols) : `${geom.cols}:${geom.rows}`
   const komi = signedKomiForCrop(geom.cols, geom.rows, roles.defender)
   const side = puzzle.toPlay === 'W' ? 'W' : 'B'
+  // Engine-only hidden reinforcement: when the player is the attacker and
+  // KataGo defends, fortify the relevant outer board edges in the feed SGF.
+  // The board/report SGF calls this function without forEngine and stays clean.
+  if (options.forEngine && roles && roles.attacker === side && roles.defender && roles.defender !== side) {
+    const extra = outsideFortificationCodes({
+      size: puzzle.size, x0: geom.x0, y0: geom.y0, cols: geom.cols, rows: geom.rows,
+      occupied: new Set([...ab, ...aw]),
+    })
+    if (extra.length) {
+      if (side === 'B') ab.push(...extra)
+      else aw.push(...extra)
+    }
+  }
   let sgfText = `(;FF[4]GM[1]CA[UTF-8]SZ[${sizeLabel}]KM[${komi}]RU[Chinese]PL[${side}]`
   if (ab.length) sgfText += `AB[${ab.join('][')}]`
   if (aw.length) sgfText += `AW[${aw.join('][')}]`
@@ -3105,6 +3119,13 @@ async function boot() {
       if (!m || m.color !== s.puzzle.toPlay) return null
       const [x, y] = transformPoint(app.form, m.x, m.y, s.puzzle.size)
       return { x, y, color: m.color, originalX: m.x, originalY: m.y }
+    },
+    // Test hook: the exact engine payload (including engine-only hidden
+    // reinforcement stones) for the current session/position.
+    enginePosition: () => {
+      const s = app.session
+      if (!s || !app.geom) return null
+      return buildEnginePosition(s, app.geom)
     },
     // test helpers for the "8 forms" feature: set a specific form / restart the
     // current problem in a fresh session (which picks a new random form).
