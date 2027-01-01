@@ -84,6 +84,7 @@ try {
   ok(await cdp.evaluate(`document.querySelector('[data-report="attacker"]')?.textContent === 'Black' && document.querySelector('[data-report="defender"]')?.textContent === 'White'`), 'board report shows inferred attacker and defender')
   ok((await cdp.evaluate(`document.querySelector('[data-report="role-basis"]').textContent`)).toLowerCase().includes('setup'), 'roles are marked as inferred from the setup when no task text is present')
   ok(await cdp.evaluate(`(() => { const el = document.querySelector('[data-report="sgf"]'); return !!el && el.tagName === 'TEXTAREA' && el.readOnly && el.value.startsWith('(;FF[4]GM[1]CA[UTF-8]SZ[') && el.value.endsWith(')') })()`), 'board report contains a read-only SGF textbox for the cropped view')
+  ok((await cdp.evaluate(`document.querySelector('[data-report="sgf"]').value`)).includes('RU[Chinese Counting]'), 'cropped SGF declares Chinese Counting rules for KataGo')
   ok(await cdp.evaluate(`(() => { const g = document.querySelector('[data-report="gtp"]'); const s = document.querySelector('[data-report="sgf"]'); if (!g || !s) return false; return g.tagName === 'TEXTAREA' && g.readOnly && g.value === '' && g.getBoundingClientRect().top >= s.getBoundingClientRect().bottom - 1 })()`), 'board report has a read-only GTP console textbox below the SGF box')
   ok(await cdp.evaluate(`(() => {
     const sgf = document.querySelector('[data-report="sgf"]').value
