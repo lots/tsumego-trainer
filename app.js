@@ -5845,7 +5845,7 @@ ${oldText}`];
     const sizeLabel = geom.cols === geom.rows ? String(geom.cols) : `${geom.cols}:${geom.rows}`;
     const komi = signedKomiForCrop(geom.cols, geom.rows, roles.defender);
     const side = puzzle.toPlay === "W" ? "W" : "B";
-    let sgfText = `(;FF[4]GM[1]CA[UTF-8]SZ[${sizeLabel}]KM[${komi}]RU[Chinese Counting]PL[${side}]`;
+    let sgfText = `(;FF[4]GM[1]CA[UTF-8]SZ[${sizeLabel}]KM[${komi}]RU[Chinese]PL[${side}]`;
     if (ab.length) sgfText += `AB[${ab.join("][")}]`;
     if (aw.length) sgfText += `AW[${aw.join("][")}]`;
     return sgfText + ")";

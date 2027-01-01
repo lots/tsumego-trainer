@@ -224,7 +224,7 @@ export class EngineService {
   /**
    * Score the position after both sides passed. Replays the same initial SGF +
    * move list and asks GTP `final_score`; the generated SGF declares
-   * RU[Chinese Counting], which KataGo's loadsgf applies (overriding the GTP
+   * RU[Chinese], which KataGo's loadsgf applies (overriding the GTP
    * config's tromp-taylor default), together with the SGF's signed KM.
    * @param {{sgfText:string, moves?:Array<{color:'B'|'W',x?:number,y?:number,pass?:boolean}>}} body
    * @returns {Promise<{ok:true,score:string,winnerColor:'B'|'W'|null,margin:number}>}
