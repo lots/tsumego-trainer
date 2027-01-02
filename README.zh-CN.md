@@ -166,7 +166,7 @@ npm run site          # → dist/ 可部署静态站点
 ```
 
 - `npm run e2e` 依赖本地 420 道 Go Game Guru 数据（`ggg-easy-001` 等）；没有时跳过。`npm test` 的数据相关用例也会在无数据时跳过。
-- 单元测试还覆盖互动驳着流程、GTP 坐标、`final_score` 与 `whiteOwnership` 解析、引擎配置与状态检查、komi 公式、攻守角色推断、隐藏边界加固（四个角/占用点）、裁剪边界吃子与撤销重建、虚拟题集与多用户启动选择等；e2e 覆盖棋盘报告（裁剪大小/子数/标签/只读 SGF/KM/角色/控制台与开关）、互动驳着、KataGo 设置与开关徽标（不启动真实模型）、棋盘报告显示引擎 SGF 且仅在玩家攻击/KataGo 防守时含隐藏加固子、虚拟题集的创建/编辑/删除/训练、启动时选择玩家、排行榜等。
+- 单元测试还覆盖互动驳着流程、GTP 坐标、`final_score` 与 `whiteOwnership` 解析、引擎配置与状态检查、komi 公式、攻守角色推断、隐藏边界加固（开放外侧边、各个外侧角与占用边界）、裁剪边界吃子与撤销重建、虚拟题集与多用户启动选择等；e2e 覆盖棋盘报告（裁剪大小/子数/标签/只读 SGF/KM/角色/控制台与开关）、互动驳着、KataGo 设置与开关徽标（不启动真实模型）、棋盘报告显示引擎 SGF 且仅在玩家攻击/KataGo 防守时含隐藏加固子、虚拟题集的创建/编辑/删除/训练、启动时选择玩家、排行榜等。
 - 发布：把 `dist/` 的内容上传到 GitHub Pages / Netlify / Cloudflare Pages 等任意静态托管即可。**不要**把 `problems/`、本地题谱、`Reference/`、截图或评测原文提交到公开仓库。
 - 详见英文 [README.md](README.md) 与：
   - [docs/making-a-tsumego-collection.md](docs/making-a-tsumego-collection.md) — 从 SGF 文件夹到可分享题集

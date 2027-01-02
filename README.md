@@ -755,8 +755,8 @@ sample distribution, transformed crops), next-problem selection (bank order; ran
 75/25 branch boundaries, mistake-weighted review pool, roundDone/due/skip rules,
 fallbacks, 20k-draw distribution), app-version checks, the engine helpers
 (GTP coordinates, `final_score` / `whiteOwnership` parsing, engine config and status
-checks, komi formula, attacker/defender role inference, hidden-edge-fortification
-patterns for all four corners/occupied points), and the shared importer core
+checks, komi formula, attacker/defender role inference, open-side hidden-fortification
+patterns for every outside-corner orientation and occupied borders), and the shared importer core
 (`tests/collection-core.test.mjs`: UTF-8/GB18030/Big5 decode, strict vs answer-line
 profiles, White-to-play and line-only puzzles, folder→theme/side/goal/difficulty tags and
 taxonomy, prompt fallback `GN`/`EV`→`黑先 · 做活`, preserved neutral terminal comments,
