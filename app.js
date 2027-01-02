@@ -2586,6 +2586,7 @@
       engineStatusChecking: "Checking KataGo\u2026",
       engineStatusAvailable: "KataGo found \u2014 it starts on demand",
       engineStatusUnavailable: "KataGo unavailable: {detail}",
+      engineStatusTimeout: "status check timed out",
       engineCheckingLabel: "Checking\u2026",
       engineEnableFail: "Cannot enable KataGo: {msg}",
       engineTestBtn: "Test engine",
@@ -2596,7 +2597,7 @@
       engineNotDetected: "local engine server not reachable",
       engineDefaultsNote: "Local defaults for this device; change the paths for another installation.",
       engineThinkingTitle: "KataGo is thinking\u2026",
-      engineThinkingBody: "Your move leaves the recorded lines. KataGo is choosing the reply.",
+      engineThinkingBody: "Your move leaves the recorded lines. KataGo is choosing the reply. You can Undo or choose Next problem to cancel.",
       engineModeTitle: "Playing against KataGo",
       engineModeBody: "You have left the stored lines. KataGo is now taking the other side.",
       engineModeHint: "Two consecutive passes end the game; Resign ends it immediately. Undo or Next problem also leaves this engine game.",
@@ -3017,6 +3018,7 @@
       engineStatusChecking: "\u6B63\u5728\u68C0\u67E5 KataGo\u2026",
       engineStatusAvailable: "\u5DF2\u627E\u5230 KataGo\u2014\u2014\u9996\u6B21\u9700\u8981\u65F6\u542F\u52A8",
       engineStatusUnavailable: "KataGo \u4E0D\u53EF\u7528\uFF1A{detail}",
+      engineStatusTimeout: "\u72B6\u6001\u68C0\u67E5\u8D85\u65F6",
       engineCheckingLabel: "\u68C0\u67E5\u4E2D\u2026",
       engineEnableFail: "\u65E0\u6CD5\u5F00\u542F KataGo\uFF1A{msg}",
       engineTestBtn: "\u6D4B\u8BD5\u5F15\u64CE",
@@ -3027,7 +3029,7 @@
       engineNotDetected: "\u65E0\u6CD5\u8FDE\u63A5\u672C\u5730\u5F15\u64CE\u670D\u52A1",
       engineDefaultsNote: "\u8FD9\u662F\u672C\u673A\u7684\u9ED8\u8BA4\u8DEF\u5F84\uFF1B\u6362\u4E00\u53F0\u673A\u5668\u65F6\u8BF7\u4FEE\u6539\u3002",
       engineThinkingTitle: "KataGo \u6B63\u5728\u601D\u8003\u2026",
-      engineThinkingBody: "\u4F60\u7684\u7740\u6CD5\u8D70\u51FA\u4E86\u9898\u76EE\u8BB0\u5F55\u7684\u53D8\u5316\uFF0CKataGo \u6B63\u5728\u4E3A\u53E6\u4E00\u65B9\u9009\u62E9\u5E94\u624B\u3002",
+      engineThinkingBody: "\u4F60\u7684\u7740\u6CD5\u8D70\u51FA\u4E86\u9898\u76EE\u8BB0\u5F55\u7684\u53D8\u5316\uFF0CKataGo \u6B63\u5728\u4E3A\u53E6\u4E00\u65B9\u9009\u62E9\u5E94\u624B\u3002\u53EF\u70B9\u64A4\u9500\u6216\u4E0B\u4E00\u9898\u53D6\u6D88\u3002",
       engineModeTitle: "\u6B63\u5728\u4E0E KataGo \u5BF9\u5F08",
       engineModeBody: "\u5C40\u9762\u5DF2\u7ECF\u79BB\u5F00\u9898\u76EE\u5206\u652F\uFF0C\u73B0\u5728\u7531 KataGo \u4EE3\u8868\u53E6\u4E00\u65B9\u843D\u5B50\u3002",
       engineModeHint: "\u53CC\u65B9\u8FDE\u7EED\u505C\u4E00\u624B\u5373\u7EC8\u5C40\uFF1B\u8BA4\u8F93\u4F1A\u7ACB\u5373\u7ED3\u675F\u3002\u64A4\u9500\u6216\u201C\u4E0B\u4E00\u9898\u201D\u4E5F\u53EF\u79BB\u5F00\u8FD9\u76D8\u5F15\u64CE\u5BF9\u5C40\u3002",
@@ -3520,7 +3522,7 @@
 
   // src/version.js
   var APP_NAME = "Tsumego Trainer";
-  var APP_VERSION = "0.3.13";
+  var APP_VERSION = "0.3.14";
 
   // src/role-inference.js
   var WORD = { B: "black", W: "white" };
@@ -4471,6 +4473,8 @@ ${oldText}`];
     // shown under the KataGo toggle/test button
     engineTestMessage: "",
     // success message after the explicit test
+    engineLastFailure: null,
+    // { detail, at } persisted last engine failure
     engineStatusTimer: null,
     engineStatusToken: null
   };
@@ -4647,12 +4651,50 @@ ${oldText}`];
     el.setAttribute("aria-label", info.title);
     el.innerHTML = esc(info.text);
   }
-  async function fetchEngineStatus() {
+  var ENGINE_FAILURE_KEY = "tsumego.engine-failure";
+  function loadEngineFailure() {
+    try {
+      const raw = JSON.parse(window.localStorage.getItem(ENGINE_FAILURE_KEY) || "null");
+      if (raw && typeof raw.detail === "string" && raw.detail.trim()) {
+        return { detail: raw.detail.trim().slice(0, 1e3), at: Number(raw.at) || 0 };
+      }
+    } catch (e) {
+    }
+    return null;
+  }
+  function markEngineFailure(detail) {
+    const message = String(detail || t("engineNotDetected")).trim().slice(0, 1e3);
+    app.engineLastFailure = { detail: message, at: Date.now() };
+    app.engineStatus = { state: "unavailable", detail: message };
+    try {
+      window.localStorage.setItem(ENGINE_FAILURE_KEY, JSON.stringify(app.engineLastFailure));
+    } catch (e) {
+    }
+    updateEngineStatusDom();
+    updateEngineBadgeDom();
+  }
+  function clearEngineFailure() {
+    app.engineLastFailure = null;
+    try {
+      window.localStorage.removeItem(ENGINE_FAILURE_KEY);
+    } catch (e) {
+    }
+  }
+  function markEngineAvailable() {
+    clearEngineFailure();
+    app.engineStatus = { state: "available", detail: "" };
+    updateEngineStatusDom();
+    updateEngineBadgeDom();
+  }
+  async function fetchEngineStatus(timeoutMs = 8e3) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const r = await fetch("__engine/status", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...engineRequestConfig(), enabled: engineEnabled() })
+        body: JSON.stringify({ ...engineRequestConfig(), enabled: engineEnabled() }),
+        signal: controller.signal
       });
       const body = await r.json().catch(() => null);
       if (r.ok && body && body.ok) {
@@ -4664,7 +4706,9 @@ ${oldText}`];
       }
       return { state: "unavailable", detail: body && body.error || `HTTP ${r.status}` };
     } catch (e) {
-      return { state: "unavailable", detail: t("engineNotDetected") };
+      return { state: "unavailable", detail: e && e.name === "AbortError" ? t("engineStatusTimeout") : t("engineNotDetected") };
+    } finally {
+      clearTimeout(timer);
     }
   }
   async function checkEngineStatus() {
@@ -4676,7 +4720,12 @@ ${oldText}`];
     updateEngineBadgeDom();
     const result = await fetchEngineStatus();
     if (app.engineStatusToken !== token) return;
-    app.engineStatus = result;
+    if (result.state === "available") {
+      app.engineStatus = app.engineLastFailure ? { state: "unavailable", detail: app.engineLastFailure.detail } : { state: "available", detail: "" };
+    } else {
+      markEngineFailure(result.detail);
+      return;
+    }
     updateEngineStatusDom();
     updateEngineBadgeDom();
   }
@@ -4699,12 +4748,14 @@ ${oldText}`];
     if (result.state !== "available") {
       app.store.settings.engine.enabled = false;
       app.engineEnableError = t("engineEnableFail", { msg: result.detail || t("engineNotDetected") });
+      markEngineFailure(result.detail || t("engineNotDetected"));
       saveStore2();
       render();
       return;
     }
     app.store.settings.engine.enabled = true;
     app.engineEnableError = "";
+    markEngineAvailable();
     saveStore2();
     render();
   }
@@ -4717,11 +4768,11 @@ ${oldText}`];
     render();
     try {
       const result = await postEngineJson("__engine/test", engineRequestConfig());
-      app.engineStatus = { state: "available", detail: "" };
+      markEngineAvailable();
       app.engineTestMessage = t("engineTestOk", { name: result.name || "KataGo", version: result.version || "" });
     } catch (e) {
       const message = String(e && e.message || e || "");
-      app.engineStatus = { state: "unavailable", detail: message };
+      markEngineFailure(message);
       app.engineEnableError = t("engineTestFail", { msg: message });
     }
     app.engineChecking = false;
@@ -5292,9 +5343,7 @@ ${oldText}`];
     const token = beginEngineWait("engineThinking");
     postEngineJson("__engine/move", { ...engineRequestConfig(), ...payload, color: engineColor }).then((result) => {
       if (app.engineRequestToken !== token || app.session !== s) return;
-      app.engineStatus = { state: "available", detail: "" };
-      updateEngineStatusDom();
-      updateEngineBadgeDom();
+      markEngineAvailable();
       setGtpLog(s, result.gtpLog);
       if (result.resign) {
         app.engineRequestToken = null;
@@ -5341,9 +5390,7 @@ ${oldText}`];
       const message = String(err && err.message || err || "");
       s.restoreTurnSnapshot(snapshot);
       setGtpLog(s, err && err.gtpLog);
-      app.engineStatus = { state: "unavailable", detail: message };
-      updateEngineStatusDom();
-      updateEngineBadgeDom();
+      markEngineFailure(message);
       if (s.engineActive) {
         app.feedback = { kind: "engineError", message };
         render();
@@ -5358,10 +5405,40 @@ ${oldText}`];
       }
     });
   }
-  function requestEngineTurn(s, probe, ox, oy, x, y, geom) {
+  async function requestEngineTurn(s, probe, ox, oy, x, y, geom) {
     const [dx, dy] = transformPoint(app.form, ox, oy, s.puzzle.size);
     if (dx < geom.x0 || dx >= geom.x0 + geom.cols || dy < geom.y0 || dy >= geom.y0 + geom.rows) {
       showToast(t("engineOutsideCrop"));
+      return;
+    }
+    let unavailable = null;
+    if (app.engineLastFailure) {
+      unavailable = app.engineLastFailure.detail;
+    } else if (app.engineStatus.state === "unavailable") {
+      unavailable = app.engineStatus.detail || t("engineNotDetected");
+    } else if (app.engineStatus.state !== "available") {
+      const token = {};
+      app.engineRequestToken = token;
+      app.engineThinking = true;
+      const checked = await fetchEngineStatus(4e3);
+      if (app.engineRequestToken !== token || app.session !== s) return;
+      app.engineRequestToken = null;
+      app.engineThinking = false;
+      if (checked.state === "available") {
+        markEngineAvailable();
+      } else {
+        markEngineFailure(checked.detail || t("engineNotDetected"));
+        unavailable = checked.detail || t("engineNotDetected");
+      }
+    }
+    if (unavailable) {
+      if (s.engineActive) {
+        app.feedback = { kind: "engineError", message: unavailable };
+        render();
+        return;
+      }
+      showToast(t("engineFallbackNotice", { msg: unavailable }));
+      handleMoveResult(s, x, y, s.tryMove(ox, oy));
       return;
     }
     const engineColor = probe.color === "B" ? "W" : "B";
@@ -5421,9 +5498,7 @@ ${oldText}`];
     const token = beginEngineWait("engineScoring");
     postEngineJson("__engine/score", { ...engineRequestConfig(), ...payload }).then((result) => {
       if (app.engineRequestToken !== token || app.session !== s) return;
-      app.engineStatus = { state: "available", detail: "" };
-      updateEngineStatusDom();
-      updateEngineBadgeDom();
+      markEngineAvailable();
       app.engineRequestToken = null;
       app.engineThinking = false;
       setGtpLog(s, result.gtpLog);
@@ -5453,9 +5528,7 @@ ${oldText}`];
       app.engineThinking = false;
       if (snapshot) s.restoreTurnSnapshot(snapshot);
       setGtpLog(s, err && err.gtpLog);
-      app.engineStatus = { state: "unavailable", detail: String(err && err.message || err || "") };
-      updateEngineStatusDom();
-      updateEngineBadgeDom();
+      markEngineFailure(String(err && err.message || err || ""));
       app.feedback = { kind: "engineError", message: String(err && err.message || err || "") };
       render();
     });
@@ -5480,6 +5553,7 @@ ${oldText}`];
       if (app.engineRequestToken !== token || app.session !== s) return;
       app.engineRequestToken = null;
       app.engineThinking = false;
+      markEngineAvailable();
       setGtpLog(s, result.gtpLog);
       removeDeadStonesFromScore(s, geom, result.ownership);
       render();
@@ -5487,6 +5561,7 @@ ${oldText}`];
       if (app.engineRequestToken !== token || app.session !== s) return;
       app.engineRequestToken = null;
       app.engineThinking = false;
+      markEngineFailure(String(err && err.message || err || ""));
       setGtpLog(s, err && err.gtpLog);
       render();
     });
@@ -5495,6 +5570,11 @@ ${oldText}`];
     const s = app.session;
     if (!s || app.modal || app.engineThinking || !engineEnabled()) return;
     if (!s.engineActive || s.engineGameOver) return;
+    if (app.engineLastFailure || app.engineStatus.state === "unavailable") {
+      app.feedback = { kind: "engineError", message: app.engineLastFailure && app.engineLastFailure.detail || app.engineStatus.detail || t("engineNotDetected") };
+      render();
+      return;
+    }
     const geom = boardGeometry(s.puzzle, "crop", app.form);
     const previousPass = s.consecutivePasses() >= 1;
     const snapshot = s.takeTurnSnapshot();
@@ -7508,6 +7588,10 @@ ${oldText}`];
           app.store.settings.engine.enabled = false;
           app.engineEnableError = "";
           app.engineTestMessage = "";
+          clearEngineFailure();
+          app.engineStatus = { state: "idle", detail: "" };
+          updateEngineStatusDom();
+          updateEngineBadgeDom();
           saveStore2();
           render();
           return;
@@ -7579,6 +7663,7 @@ ${oldText}`];
           eng[field2] = e.target.value;
         } else return;
         saveStore2();
+        clearEngineFailure();
         app.engineStatus = { state: "idle", detail: "" };
         app.engineEnableError = "";
         app.engineTestMessage = "";
@@ -7697,6 +7782,10 @@ ${oldText}`];
     rebuildDataset();
     app.store = loadStore(window.localStorage, navigator.language);
     pruneUnknownProblems(app.store, (id) => PROBLEM_BY_ID.has(id));
+    app.engineLastFailure = loadEngineFailure();
+    if (app.engineLastFailure) {
+      app.engineStatus = { state: "unavailable", detail: app.engineLastFailure.detail };
+    }
     wireEvents();
     window.__tsumego = {
       getState: () => {

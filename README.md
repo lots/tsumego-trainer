@@ -35,7 +35,7 @@ accounts, no external requests.
   unseen new problems, 25% from the review pool weighted toward problems with more
   mistakes; new problems still respect the daily allowance.
 - **Who & version**: the footer always shows the active user (avatar + name) and
-  “Tsumego Trainer v0.3.13”; the header keeps the user chip; Settings shows the
+  “Tsumego Trainer v0.3.14”; the header keeps the user chip; Settings shows the
   version too.
 - **Bilingual UI with a top-bar toggle**: in the top-right action group, next to
   **Library** and **Settings**, there is a **中文 | EN** segmented language switch —
@@ -246,7 +246,7 @@ board footer:  [ 局部 | 全盘 ]        H · U · S
 | **Leaderboard** | Top-bar **Leaderboard** button (also in the Users and Performance modals) opens a table of all local profiles: rank, player (current user highlighted), distinct problems solved out of the current bank, clean rate, current streak and attempts. Ranked by solved; ties go to higher clean rate → longer current streak → more attempts → profile order. Scoped to the whole bank, not the current training collection. |
 | **Next-problem policy** | Per-user setting in Settings: **Bank order** (eligible cards in problem-number order) or **Random** (75% unseen new problems; 25% review pool = due cards + mistake-heavy cards, weighted by `1 + mistakes`). New problems still respect the daily allowance; skipped cards are never picked; a pool that is empty falls back to the other. |
 | **Settings** | Every user’s daily new problems (5/10/15/20/30/50/All; per user), next-problem policy, theme, language, board view, **board report card on/off**, **KataGo engine configuration** (off by default; local only), manage users, **backup export** (JSON, all users), **backup import**, reset the current user’s progress. |
-| **Who & version** | Footer: active user (avatar + name) + “Tsumego Trainer v0.3.13”; header user chip; Settings footer shows the version. `src/version.js` is the single source (`APP_NAME`, `APP_VERSION`), kept in sync with `package.json` by test. |
+| **Who & version** | Footer: active user (avatar + name) + “Tsumego Trainer v0.3.14”; header user chip; Settings footer shows the version. `src/version.js` is the single source (`APP_NAME`, `APP_VERSION`), kept in sync with `package.json` by test. |
 | **Keyboard** | `H` hint · `U` undo · `S` show answer · `1`–`4` rate after solving · `Esc` close dialog |
 | **Responsive** | Three columns on desktop, single column on phones; no horizontal overflow at 390 px. |
 
@@ -513,6 +513,13 @@ inline error. **Test engine** starts KataGo and asks its GTP name/version.
   normal wrong-move message) and a toast explains that KataGo was unavailable. If an already-active engine game loses its
   engine, an error card is shown and the position is left unchanged so the move can
   be retried.
+- **Preflight & persistent failures.** Before sending an off-tree move, the app uses
+  the known availability; if unavailable it skips the request and immediately uses
+  the fallback + toast. An unknown state gets a short status check first. The last
+  engine failure is stored in localStorage, shown in Settings and on the badge across
+  reloads; it is cleared by a successful Test engine/request, a path edit, or turning
+  the engine off. Status/preflight checks have short timeouts, and the explicit Test
+  engine startup check is capped at 45 seconds.
 
 ## Problem data
 

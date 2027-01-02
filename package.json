@@ -1,6 +1,6 @@
 {
   "name": "tsumego-trainer",
-  "version": "0.3.13",
+  "version": "0.3.14",
   "private": true,
   "type": "module",
   "description": "Local-first tsumego (life & death) puzzle trainer with spaced repetition — 420 Go Game Guru problems in three collections",

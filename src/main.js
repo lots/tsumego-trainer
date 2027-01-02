@@ -76,6 +76,7 @@ const app = {
   engineChecking: false, // enabling/testing KataGo is in progress
   engineEnableError: '', // shown under the KataGo toggle/test button
   engineTestMessage: '', // success message after the explicit test
+  engineLastFailure: null, // { detail, at } persisted last engine failure
   engineStatusTimer: null,
   engineStatusToken: null,
 }
@@ -256,11 +257,42 @@ function updateEngineBadgeDom() {
   el.setAttribute('aria-label', info.title)
   el.innerHTML = esc(info.text)
 }
-async function fetchEngineStatus() {
+const ENGINE_FAILURE_KEY = 'tsumego.engine-failure'
+function loadEngineFailure() {
+  try {
+    const raw = JSON.parse(window.localStorage.getItem(ENGINE_FAILURE_KEY) || 'null')
+    if (raw && typeof raw.detail === 'string' && raw.detail.trim()) {
+      return { detail: raw.detail.trim().slice(0, 1000), at: Number(raw.at) || 0 }
+    }
+  } catch (e) { /* ignore storage errors */ }
+  return null
+}
+function markEngineFailure(detail) {
+  const message = String(detail || t('engineNotDetected')).trim().slice(0, 1000)
+  app.engineLastFailure = { detail: message, at: Date.now() }
+  app.engineStatus = { state: 'unavailable', detail: message }
+  try { window.localStorage.setItem(ENGINE_FAILURE_KEY, JSON.stringify(app.engineLastFailure)) } catch (e) { /* ignore */ }
+  updateEngineStatusDom()
+  updateEngineBadgeDom()
+}
+function clearEngineFailure() {
+  app.engineLastFailure = null
+  try { window.localStorage.removeItem(ENGINE_FAILURE_KEY) } catch (e) { /* ignore */ }
+}
+function markEngineAvailable() {
+  clearEngineFailure()
+  app.engineStatus = { state: 'available', detail: '' }
+  updateEngineStatusDom()
+  updateEngineBadgeDom()
+}
+async function fetchEngineStatus(timeoutMs = 8000) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
     const r = await fetch('__engine/status', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...engineRequestConfig(), enabled: engineEnabled() }),
+      signal: controller.signal,
     })
     const body = await r.json().catch(() => null)
     if (r.ok && body && body.ok) {
@@ -272,7 +304,9 @@ async function fetchEngineStatus() {
     }
     return { state: 'unavailable', detail: (body && body.error) || `HTTP ${r.status}` }
   } catch (e) {
-    return { state: 'unavailable', detail: t('engineNotDetected') }
+    return { state: 'unavailable', detail: e && e.name === 'AbortError' ? t('engineStatusTimeout') : t('engineNotDetected') }
+  } finally {
+    clearTimeout(timer)
   }
 }
 async function checkEngineStatus() {
@@ -284,7 +318,14 @@ async function checkEngineStatus() {
   updateEngineBadgeDom()
   const result = await fetchEngineStatus()
   if (app.engineStatusToken !== token) return
-  app.engineStatus = result
+  if (result.state === 'available') {
+    app.engineStatus = app.engineLastFailure
+      ? { state: 'unavailable', detail: app.engineLastFailure.detail }
+      : { state: 'available', detail: '' }
+  } else {
+    markEngineFailure(result.detail)
+    return
+  }
   updateEngineStatusDom()
   updateEngineBadgeDom()
 }
@@ -304,12 +345,14 @@ async function enableEngineAfterCheck() {
   if (result.state !== 'available') {
     app.store.settings.engine.enabled = false
     app.engineEnableError = t('engineEnableFail', { msg: result.detail || t('engineNotDetected') })
+    markEngineFailure(result.detail || t('engineNotDetected'))
     saveStore()
     render()
     return
   }
   app.store.settings.engine.enabled = true
   app.engineEnableError = ''
+  markEngineAvailable()
   saveStore()
   render()
 }
@@ -322,11 +365,11 @@ async function testEngine() {
   render()
   try {
     const result = await postEngineJson('__engine/test', engineRequestConfig())
-    app.engineStatus = { state: 'available', detail: '' }
+    markEngineAvailable()
     app.engineTestMessage = t('engineTestOk', { name: result.name || 'KataGo', version: result.version || '' })
   } catch (e) {
     const message = String((e && e.message) || e || '')
-    app.engineStatus = { state: 'unavailable', detail: message }
+    markEngineFailure(message)
     app.engineEnableError = t('engineTestFail', { msg: message })
   }
   app.engineChecking = false
@@ -819,9 +862,7 @@ function runEngineMoveRequest({ s, geom, snapshot, payload, engineColor, fallbac
   const token = beginEngineWait('engineThinking')
   postEngineJson('__engine/move', { ...engineRequestConfig(), ...payload, color: engineColor }).then((result) => {
     if (app.engineRequestToken !== token || app.session !== s) return
-    app.engineStatus = { state: 'available', detail: '' }
-    updateEngineStatusDom()
-    updateEngineBadgeDom()
+    markEngineAvailable()
     setGtpLog(s, result.gtpLog)
     if (result.resign) {
       app.engineRequestToken = null
@@ -868,9 +909,7 @@ function runEngineMoveRequest({ s, geom, snapshot, payload, engineColor, fallbac
     const message = String((err && err.message) || err || '')
     s.restoreTurnSnapshot(snapshot)
     setGtpLog(s, err && err.gtpLog)
-    app.engineStatus = { state: 'unavailable', detail: message }
-    updateEngineStatusDom()
-    updateEngineBadgeDom()
+    markEngineFailure(message)
     if (s.engineActive) {
       app.feedback = { kind: 'engineError', message }
       render()
@@ -887,10 +926,41 @@ function runEngineMoveRequest({ s, geom, snapshot, payload, engineColor, fallbac
   })
 }
 
-function requestEngineTurn(s, probe, ox, oy, x, y, geom) {
+async function requestEngineTurn(s, probe, ox, oy, x, y, geom) {
   const [dx, dy] = transformPoint(app.form, ox, oy, s.puzzle.size)
   if (dx < geom.x0 || dx >= geom.x0 + geom.cols || dy < geom.y0 || dy >= geom.y0 + geom.rows) {
     showToast(t('engineOutsideCrop'))
+    return
+  }
+  let unavailable = null
+  if (app.engineLastFailure) {
+    unavailable = app.engineLastFailure.detail
+  } else if (app.engineStatus.state === 'unavailable') {
+    unavailable = app.engineStatus.detail || t('engineNotDetected')
+  } else if (app.engineStatus.state !== 'available') {
+    // Unknown status: do a short status check before applying a move.
+    const token = {}
+    app.engineRequestToken = token
+    app.engineThinking = true
+    const checked = await fetchEngineStatus(4000)
+    if (app.engineRequestToken !== token || app.session !== s) return
+    app.engineRequestToken = null
+    app.engineThinking = false
+    if (checked.state === 'available') {
+      markEngineAvailable()
+    } else {
+      markEngineFailure(checked.detail || t('engineNotDetected'))
+      unavailable = checked.detail || t('engineNotDetected')
+    }
+  }
+  if (unavailable) {
+    if (s.engineActive) {
+      app.feedback = { kind: 'engineError', message: unavailable }
+      render()
+      return
+    }
+    showToast(t('engineFallbackNotice', { msg: unavailable }))
+    handleMoveResult(s, x, y, s.tryMove(ox, oy))
     return
   }
   const engineColor = probe.color === 'B' ? 'W' : 'B'
@@ -953,9 +1023,7 @@ function requestEngineScore(s, geom, snapshot) {
   const token = beginEngineWait('engineScoring')
   postEngineJson('__engine/score', { ...engineRequestConfig(), ...payload }).then((result) => {
     if (app.engineRequestToken !== token || app.session !== s) return
-    app.engineStatus = { state: 'available', detail: '' }
-    updateEngineStatusDom()
-    updateEngineBadgeDom()
+    markEngineAvailable()
     app.engineRequestToken = null
     app.engineThinking = false
     setGtpLog(s, result.gtpLog)
@@ -982,9 +1050,7 @@ function requestEngineScore(s, geom, snapshot) {
     app.engineThinking = false
     if (snapshot) s.restoreTurnSnapshot(snapshot)
     setGtpLog(s, err && err.gtpLog)
-    app.engineStatus = { state: 'unavailable', detail: String((err && err.message) || err || '') }
-    updateEngineStatusDom()
-    updateEngineBadgeDom()
+    markEngineFailure(String((err && err.message) || err || ''))
     app.feedback = { kind: 'engineError', message: String((err && err.message) || err || '') }
     render()
   })
@@ -1008,6 +1074,7 @@ function requestEngineOwnership(s, geom) {
     if (app.engineRequestToken !== token || app.session !== s) return
     app.engineRequestToken = null
     app.engineThinking = false
+    markEngineAvailable()
     setGtpLog(s, result.gtpLog)
     removeDeadStonesFromScore(s, geom, result.ownership)
     render()
@@ -1015,6 +1082,7 @@ function requestEngineOwnership(s, geom) {
     if (app.engineRequestToken !== token || app.session !== s) return
     app.engineRequestToken = null
     app.engineThinking = false
+    markEngineFailure(String((err && err.message) || err || ''))
     setGtpLog(s, err && err.gtpLog)
     render()
   })
@@ -1024,6 +1092,11 @@ function doPass() {
   const s = app.session
   if (!s || app.modal || app.engineThinking || !engineEnabled()) return
   if (!s.engineActive || s.engineGameOver) return
+  if (app.engineLastFailure || app.engineStatus.state === 'unavailable') {
+    app.feedback = { kind: 'engineError', message: (app.engineLastFailure && app.engineLastFailure.detail) || app.engineStatus.detail || t('engineNotDetected') }
+    render()
+    return
+  }
   const geom = boardGeometry(s.puzzle, 'crop', app.form)
   const previousPass = s.consecutivePasses() >= 1
   const snapshot = s.takeTurnSnapshot()
@@ -2880,6 +2953,10 @@ function wireEvents() {
         app.store.settings.engine.enabled = false
         app.engineEnableError = ''
         app.engineTestMessage = ''
+        clearEngineFailure()
+        app.engineStatus = { state: 'idle', detail: '' }
+        updateEngineStatusDom()
+        updateEngineBadgeDom()
         saveStore()
         render()
         return
@@ -2952,6 +3029,7 @@ function wireEvents() {
         eng[field] = e.target.value
       } else return
       saveStore()
+      clearEngineFailure()
       app.engineStatus = { state: 'idle', detail: '' }
       app.engineEnableError = ''
       app.engineTestMessage = ''
@@ -3049,6 +3127,10 @@ async function boot() {
   rebuildDataset()
   app.store = loadStore(window.localStorage, navigator.language)
   pruneUnknownProblems(app.store, (id) => PROBLEM_BY_ID.has(id))
+  app.engineLastFailure = loadEngineFailure()
+  if (app.engineLastFailure) {
+    app.engineStatus = { state: 'unavailable', detail: app.engineLastFailure.detail }
+  }
   wireEvents()
 
   // Lightweight test hooks (used by tools/e2e.mjs).

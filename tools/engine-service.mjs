@@ -116,10 +116,10 @@ function normalizeRequestMoves(input, size) {
   return out
 }
 
-async function recordGtp(transcript, engine, command, summarize) {
+async function recordGtp(transcript, engine, command, summarize, timeoutMs) {
   transcript.push(`> ${command}`)
   try {
-    const out = await engine.command(command)
+    const out = await engine.command(command, timeoutMs)
     transcript.push(`< ${summarize ? summarize(out) : (out === '' ? '(ok)' : out)}`)
     return out
   } catch (e) {
@@ -276,8 +276,8 @@ export class EngineService {
       const engine = await this._ensure(cfg)
       const transcript = []
       try {
-        const name = await recordGtp(transcript, engine, 'name')
-        const version = await recordGtp(transcript, engine, 'version')
+        const name = await recordGtp(transcript, engine, 'name', null, 45000)
+        const version = await recordGtp(transcript, engine, 'version', null, 45000)
         return {
           ok: true,
           name: String(name || '').trim(),
