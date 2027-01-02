@@ -489,6 +489,7 @@ inline error. **Test engine** starts KataGo and asks its GTP name/version.
   command layer follows the same pattern as my-Sabaki's engine integration (one live
   process, load position, generate a move). Engine games are limited to the crop;
   moves outside it are refused.
+- **Crop-boundary capture rules.** Engine games are played on the cropped board KataGo sees: moves and captures use the crop boundary, not the full 19×19 board. A stone on an artificial crop edge can therefore be captured when the crop position has no liberties, even if the full 19×19 board would have an empty point beyond the crop. Undo/rebuild replays use the same boundary.
 - **Leaving engine play.** Hint and Show answer are hidden while the engine game is
   active. Undo removes a user move + KataGo reply as a pair and returns to the SGF
   line when no engine history remains; Next problem leaves the game. An engine game
@@ -716,7 +717,7 @@ tools/
   serve.mjs                    zero-dependency static dev server + /__live SSE + local /__author/* save API + /__engine/* KataGo bridge
   e2e.mjs, shot.mjs, cdp.mjs   headless Chrome UI tests / screenshots (real clicks)
   verify-live.mjs              real-lifecycle check: Start Tsumego.bat + Chrome load → reload → close → batch exits
-tests/                         node --test suites — 121 tests (model, session, SRS, data, users, i18n, symmetry,
+tests/                         node --test suites — 122 tests (model, session, SRS, data, users, i18n, symmetry,
                                selection, app-meta, serve, collection-core, interchange, editor-model, authoring,
                                engine, komi, role-inference, crop-fortify)
 docs/adding-puzzle-collections.md  maintainer guide: importing / adding puzzle sets

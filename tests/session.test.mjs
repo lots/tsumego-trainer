@@ -407,6 +407,40 @@ test('engine game can show the user move first, then apply the reply or roll bac
   assert.ok(s2.hint())
 })
 
+test('engine moves capture with the crop boundary as the edge, not the full board edge', () => {
+  // White at (3,2) is on the crop's top edge (crop starts at y=2). On the full
+  // 9x9 board it has a liberty at (3,1); on the engine's 3x3 crop it does not.
+  const p = buildPuzzle({
+    id: 'engine-crop-edge-test',
+    sgfText: '(;FF[4]GM[1]CA[UTF-8]SZ[9]AB[cc][ec]AW[dc]PL[B](;B[ee]C[Correct]))',
+  })
+  // Without crop bounds the full-board rule applies and nothing is captured.
+  const full = new PuzzleSession(p)
+  const fullUser = full.applyEngineUserMove(3, 3)
+  assert.equal(fullUser.ok, true)
+  assert.equal(fullUser.captures, 0)
+  assert.equal(full.board.get([3, 2]), -1)
+
+  const s = new PuzzleSession(p)
+  s.setEngineCrop({ x0: 2, y0: 2, x1: 4, y1: 4 })
+  const user = s.applyEngineUserMove(3, 3)
+  assert.equal(user.ok, true)
+  assert.equal(user.captures, 1)
+  assert.equal(s.board.get([3, 2]), 0)
+  assert.equal(s.board.get([3, 3]), 1)
+  assert.equal(s.board.get([3, 1]), 0, 'points outside the crop are not modified')
+
+  // Undo rebuilds the engine history with the same cropped boundaries.
+  assert.equal(s.applyEngineReply({ color: 'W', pass: true }).ok, true)
+  assert.equal(s.applyEngineUserMove(4, 3).ok, true)
+  assert.equal(s.applyEngineReply({ color: 'W', pass: true }).ok, true)
+  assert.equal(s.undo(), true)
+  assert.equal(s.engineActive, true)
+  assert.equal(s.history.length, 2)
+  assert.equal(s.board.get([3, 2]), 0)
+  assert.equal(s.board.get([4, 3]), 0)
+})
+
 test('an off-tree move from an active wrong-line refutation can hand over to KataGo', () => {
   const p = buildPuzzle({
     id: 'engine-wrong-line-test',

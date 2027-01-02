@@ -894,6 +894,9 @@ function requestEngineTurn(s, probe, ox, oy, x, y, geom) {
     return
   }
   const engineColor = probe.color === 'B' ? 'W' : 'B'
+  // Engine games use the cropped board as their boundary, so captures at an
+  // artificial crop edge must be evaluated on the same crop in the session.
+  s.setEngineCrop(s.puzzle.view && s.puzzle.view.crop)
   let payload
   try {
     payload = buildEnginePosition(s, geom, [{ color: probe.color, x: ox, y: oy }])

@@ -67,8 +67,64 @@ export class PuzzleSession {
     this.answerMoves = [] // numbered answer line after "show answer": [{n,color,x,y,captures}]
     this.answerCaptures = 0 // total captured stones in the shown answer line
     this.engineActive = false // true once the user left the SGF tree and KataGo took over
+    // Original-coordinate rectangle of the crop the engine plays on. Engine
+    // moves/captures use this rectangle as the board boundary so an artificial
+    // crop edge behaves like the edge of KataGo's cropped board.
+    this.engineCrop = null
     this.engineResult = null // { winner:'user'|'engine'|'draw', reason, score?, winnerColor?, margin? }
     this.gtpLog = '' // latest GTP command/response transcript for the board report console
+  }
+
+  /** Set the crop rectangle (original SGF coordinates) used for engine moves. */
+  setEngineCrop(crop) {
+    if (!crop) { this.engineCrop = null; return }
+    const n = this.puzzle.size
+    const x0 = Math.trunc(Number(crop.x0))
+    const y0 = Math.trunc(Number(crop.y0))
+    const x1 = Math.trunc(Number(crop.x1))
+    const y1 = Math.trunc(Number(crop.y1))
+    if (![x0, y0, x1, y1].every((v) => Number.isFinite(v)) ||
+        x0 < 0 || y0 < 0 || x1 >= n || y1 >= n || x1 < x0 || y1 < y0) {
+      this.engineCrop = null
+      return
+    }
+    this.engineCrop = { x0, y0, x1, y1 }
+  }
+
+  _cropBoardFrom(board) {
+    const c = this.engineCrop
+    const w = c.x1 - c.x0 + 1
+    const h = c.y1 - c.y0 + 1
+    let cropped = GoBoard.fromDimensions(w, h)
+    for (let ly = 0; ly < h; ly += 1) {
+      for (let lx = 0; lx < w; lx += 1) {
+        const v = board.get([c.x0 + lx, c.y0 + ly])
+        if (v) cropped = cropped.set([lx, ly], v)
+      }
+    }
+    return cropped
+  }
+
+  /**
+   * Apply an engine-game move on a cropped copy of the full board (so captures
+   * at artificial crop edges match KataGo), then write the crop result back.
+   */
+  _applyEngineMoveOnCrop(board, color, x, y, opts) {
+    const c = this.engineCrop
+    if (!c || x < c.x0 || x > c.x1 || y < c.y0 || y > c.y1) {
+      throw new Error('move outside engine crop')
+    }
+    const cropped = this._cropBoardFrom(board)
+    const moved = cropped.makeMove(color === 'B' ? 1 : -1, [x - c.x0, y - c.y0], opts)
+    const captures = countCaptures(cropped, moved, color === 'B' ? 1 : -1)
+    let out = board.clone()
+    for (let ly = 0; ly <= c.y1 - c.y0; ly += 1) {
+      for (let lx = 0; lx <= c.x1 - c.x0; lx += 1) {
+        const v = moved.get([lx, ly])
+        if (board.get([c.x0 + lx, c.y0 + ly]) !== v) out = out.set([c.x0 + lx, c.y0 + ly], v)
+      }
+    }
+    return { board: out, captures }
   }
 
   get isSolved() { return this.status === 'solved' }
@@ -235,7 +291,14 @@ export class PuzzleSession {
     if (this.engineActive) {
       if (this.turn !== this.puzzle.toPlay) return { ok: false, type: 'ignored', reason: 'not-your-turn' }
       if (!this.board.has([x, y])) return { ok: false, type: 'ignored', reason: 'out-of-board' }
-      try { this.board.makeMove(this.turn === 'B' ? 1 : -1, [x, y], USER_MOVE_OPTS) } catch (e) {
+      const c = this.engineCrop
+      try {
+        if (c && x >= c.x0 && x <= c.x1 && y >= c.y0 && y <= c.y1) {
+          this._cropBoardFrom(this.board).makeMove(this.turn === 'B' ? 1 : -1, [x - c.x0, y - c.y0], USER_MOVE_OPTS)
+        } else if (!c) {
+          this.board.makeMove(this.turn === 'B' ? 1 : -1, [x, y], USER_MOVE_OPTS)
+        }
+      } catch (e) {
         return { ok: false, type: 'illegal', reason: e.message }
       }
       return { ok: true, color: this.turn, x, y, match: null, inTree: false, correct: false, engineActive: true }
@@ -265,6 +328,7 @@ export class PuzzleSession {
       node: this.node,
       turn: this.turn,
       engineActive: this.engineActive,
+      engineCrop: this.engineCrop,
       engineResult: this.engineResult,
       mode: this.mode,
       refutation: this.refutation,
@@ -280,6 +344,7 @@ export class PuzzleSession {
     this.node = snapshot.node
     this.turn = snapshot.turn
     this.engineActive = snapshot.engineActive
+    this.engineCrop = snapshot.engineCrop || null
     this.engineResult = snapshot.engineResult
     this.mode = snapshot.mode
     this.refutation = snapshot.refutation
@@ -296,8 +361,14 @@ export class PuzzleSession {
     let after
     let captures = 0
     try {
-      after = before.makeMove(probe.color === 'B' ? 1 : -1, [x, y], USER_MOVE_OPTS)
-      captures = countCaptures(before, after, probe.color === 'B' ? 1 : -1)
+      if (this.engineCrop) {
+        const moved = this._applyEngineMoveOnCrop(before, probe.color, x, y, USER_MOVE_OPTS)
+        after = moved.board
+        captures = moved.captures
+      } else {
+        after = before.makeMove(probe.color === 'B' ? 1 : -1, [x, y], USER_MOVE_OPTS)
+        captures = countCaptures(before, after, probe.color === 'B' ? 1 : -1)
+      }
     } catch (e) {
       return { ok: false, reason: e.message }
     }
@@ -324,8 +395,14 @@ export class PuzzleSession {
     let captures = 0
     if (!pass) {
       try {
-        after = before.makeMove(engine.color === 'B' ? 1 : -1, [engine.x, engine.y], REPLAY_OPTS)
-        captures = countCaptures(before, after, engine.color === 'B' ? 1 : -1)
+        if (this.engineCrop) {
+          const moved = this._applyEngineMoveOnCrop(before, engine.color, engine.x, engine.y, REPLAY_OPTS)
+          after = moved.board
+          captures = moved.captures
+        } else {
+          after = before.makeMove(engine.color === 'B' ? 1 : -1, [engine.x, engine.y], REPLAY_OPTS)
+          captures = countCaptures(before, after, engine.color === 'B' ? 1 : -1)
+        }
       } catch (e) {
         return { ok: false, reason: e.message, phase: 'engine' }
       }
@@ -512,7 +589,12 @@ export class PuzzleSession {
     let engineActive = false
     for (const h of this.history) {
       if (h.move) {
-        if (!h.move.pass) board = playRecorded(board, h.move)
+        if (!h.move.pass) {
+          const enginePhase = engineActive || !h.node
+          board = enginePhase && this.engineCrop
+            ? this._applyEngineMoveOnCrop(board, h.move.color, h.move.x, h.move.y, REPLAY_OPTS).board
+            : playRecorded(board, h.move)
+        }
         turn = h.move.color === 'B' ? 'W' : 'B'
       }
       if (h.node) node = h.node
