@@ -72,5 +72,5 @@
 
 - 导入题集的 `Unknown` 占位：额外变化存于 `problem.unresolvedVariations`（`outcome:'unknown'` + 着法序列 + 可选注释），
   题目加 `variation-outcome-unknown`；题面完全缺失才用 `Unknown` + `goal-unknown`。它们目前只是给未来变化编辑器的占位，**不参与判题**。
-- 测试：`npm test`（120 项 Node 测试）与 `npm run e2e`（308 项真实 Chrome/Edge 检查；需要本地 420 题数据）。
+- 测试：`npm test`（121 项 Node 测试）与 `npm run e2e`（308 项真实 Chrome/Edge 检查；需要本地 420 题数据）。
 - 完整功能、截图、测试覆盖与发布步骤见 [README.md](../README.md)（英文）和 [README.zh-CN.md](../README.zh-CN.md)（中文）。

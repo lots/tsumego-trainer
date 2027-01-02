@@ -1493,11 +1493,12 @@ function buildInitialCropSgf(puzzle, geom, roles, options = {}) {
   const komi = signedKomiForCrop(geom.cols, geom.rows, roles.defender)
   const side = puzzle.toPlay === 'W' ? 'W' : 'B'
   // Engine-only hidden reinforcement: when the player is the attacker and
-  // KataGo defends, fortify the relevant outer board edges in the feed SGF.
-  // The board/report SGF calls this function without forEngine and stays clean.
+  // KataGo defends, fortify the open/outside sides of the crop in the feed SGF
+  // (sides whose border line has no initial stone). The board itself never
+  // draws these stones.
   if (options.forEngine && roles && roles.attacker === side && roles.defender && roles.defender !== side) {
     const extra = outsideFortificationCodes({
-      size: puzzle.size, x0: geom.x0, y0: geom.y0, cols: geom.cols, rows: geom.rows,
+      cols: geom.cols, rows: geom.rows,
       occupied: new Set([...ab, ...aw]),
     })
     if (extra.length) {

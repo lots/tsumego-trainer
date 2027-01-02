@@ -475,7 +475,7 @@ inline error. **Test engine** starts KataGo and asks its GTP name/version.
   every further user move goes through KataGo. Your move appears immediately on the
   board while KataGo thinks; the board-top chip shows “KataGo (White) is thinking…”
   and then “Your turn (Black)”, so only the opponent's reply is automatic.
-- **Hidden reinforcement for the attacker.** When the player is the attacker and KataGo is the defender, the engine-only feed SGF gets extra attacker stones along the crop edges that lie on the real board boundary: every other point, anchored at a board corner when the crop includes one, and never replacing an existing stone. They exist only in the SGF sent to KataGo over GTP — not on the main board — and the board-report SGF textbox shows that engine-feed SGF. (If the player is the defender, or roles are unclear, nothing is added.)
+- **Hidden reinforcement for the attacker.** When the player is the attacker and KataGo is the defender, the engine-only feed SGF gets extra attacker stones along the **open/outside sides of the crop** — a side is open when its border line has no stone in the initial setup. They alternate every other point, anchored at the outside corner shared by adjacent open sides (bottom-right when right and bottom are open), and never replace an existing stone. They exist only in the SGF sent to KataGo over GTP — not on the main board — and the board-report SGF textbox shows that engine-feed SGF. (If the player is the defender, or roles are unclear, nothing is added.)
 - **On-screen indicator.** While the engine setting is on, the top bar shows a compact
   emoji pill reflecting actual availability: **🤖** when ready, **⏳** while checking,
   or **⚠️** when unavailable; hover/aria text explains the state and clicking opens
@@ -716,7 +716,7 @@ tools/
   serve.mjs                    zero-dependency static dev server + /__live SSE + local /__author/* save API + /__engine/* KataGo bridge
   e2e.mjs, shot.mjs, cdp.mjs   headless Chrome UI tests / screenshots (real clicks)
   verify-live.mjs              real-lifecycle check: Start Tsumego.bat + Chrome load → reload → close → batch exits
-tests/                         node --test suites — 120 tests (model, session, SRS, data, users, i18n, symmetry,
+tests/                         node --test suites — 121 tests (model, session, SRS, data, users, i18n, symmetry,
                                selection, app-meta, serve, collection-core, interchange, editor-model, authoring,
                                engine, komi, role-inference, crop-fortify)
 docs/adding-puzzle-collections.md  maintainer guide: importing / adding puzzle sets
