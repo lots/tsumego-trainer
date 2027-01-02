@@ -1490,7 +1490,8 @@ function buildInitialCropSgf(puzzle, geom, roles, options = {}) {
     }
   }
   const sizeLabel = geom.cols === geom.rows ? String(geom.cols) : `${geom.cols}:${geom.rows}`
-  const komi = signedKomiForCrop(geom.cols, geom.rows, roles.defender)
+  // Komi uses the visible/base setup only (AB+AW before hidden reinforcement).
+  const komi = signedKomiForCrop(geom.cols, geom.rows, roles.defender, ab.length + aw.length)
   const side = puzzle.toPlay === 'W' ? 'W' : 'B'
   // Engine-only hidden reinforcement: when the player is the attacker and
   // KataGo defends, fortify the open/outside sides of the crop in the feed SGF

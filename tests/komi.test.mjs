@@ -2,18 +2,22 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { komiForCrop, signedKomiForCrop } from '../src/komi.js'
 
-test('komi formula: RoundUp((area / 2) + 0.5)', () => {
-  assert.equal(komiForCrop(8, 7), 29) // (56 / 2) + 0.5 = 28.5 → 29
-  assert.equal(komiForCrop(9, 6), 28) // 27 + 0.5 = 27.5 → 28
-  assert.equal(komiForCrop(6, 9), 28)
-  assert.equal(komiForCrop(19, 19), 181) // 180.5 + 0.5 = 181
-  assert.equal(komiForCrop(9, 9), 41) // 40.5 + 0.5 = 41
-  assert.equal(komiForCrop(1, 1), 1) // 0.5 + 0.5 = 1
+test('komi formula: crop area - number of initial visible stones', () => {
+  // The three reference crops (initial/base stones before hidden reinforcement).
+  assert.equal(komiForCrop(6, 9, 16), 38) // 54 - 16
+  assert.equal(komiForCrop(8, 7, 18), 38) // 56 - 18
+  assert.equal(komiForCrop(8, 7, 16), 40) // 56 - 16
+  assert.equal(komiForCrop(9, 6, 20), 34) // 54 - 20
+  assert.equal(komiForCrop(19, 19, 40), 321)
+  assert.equal(komiForCrop(9, 9, 0), 81)
+  assert.equal(komiForCrop(1, 1, 1), 0)
 })
 
 test('SGF KM is positive when White defends and negative when Black defends', () => {
-  assert.equal(signedKomiForCrop(8, 7, 'W'), 29)
-  assert.equal(signedKomiForCrop(8, 7, 'B'), -29)
+  assert.equal(signedKomiForCrop(8, 7, 'W', 18), 38)
+  assert.equal(signedKomiForCrop(8, 7, 'B', 18), -38)
+  assert.equal(signedKomiForCrop(6, 9, 'W', 16), 38)
+  assert.equal(signedKomiForCrop(8, 7, 'W', 16), 40)
   // unclear role: use the normal SGF convention, positive komi for White
-  assert.equal(signedKomiForCrop(8, 7, null), 29)
+  assert.equal(signedKomiForCrop(8, 7, null, 18), 38)
 })

@@ -3535,11 +3535,14 @@
   }
 
   // src/komi.js
-  function komiForCrop(cols, rows) {
-    return Math.ceil(cols * rows / 2 + 0.5);
+  function komiForCrop(cols, rows, initialStones = 0) {
+    const area = cols * rows;
+    const stones = Number(initialStones);
+    const clamped = Number.isFinite(stones) ? Math.max(0, Math.min(area, Math.trunc(stones))) : 0;
+    return area - clamped;
   }
-  function signedKomiForCrop(cols, rows, defender) {
-    const komi = komiForCrop(cols, rows);
+  function signedKomiForCrop(cols, rows, defender, initialStones = 0) {
+    const komi = komiForCrop(cols, rows, initialStones);
     return defender === "B" ? -komi : komi;
   }
 
@@ -5883,7 +5886,7 @@ ${oldText}`];
       }
     }
     const sizeLabel = geom.cols === geom.rows ? String(geom.cols) : `${geom.cols}:${geom.rows}`;
-    const komi = signedKomiForCrop(geom.cols, geom.rows, roles.defender);
+    const komi = signedKomiForCrop(geom.cols, geom.rows, roles.defender, ab.length + aw.length);
     const side = puzzle.toPlay === "W" ? "W" : "B";
     if (options.forEngine && roles && roles.attacker === side && roles.defender && roles.defender !== side) {
       const extra = outsideFortificationCodes({

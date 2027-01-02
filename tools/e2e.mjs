@@ -143,10 +143,12 @@ try {
     const komi = Number(sgf.slice(at + 3, end))
     const dims = document.querySelector('[data-report="crop-size"]').textContent.split(' × ').map(Number)
     const area = dims[0] * dims[1]
+    const black = Number(document.querySelector('[data-report="black"]').textContent)
+    const white = Number(document.querySelector('[data-report="white"]').textContent)
     const defender = document.querySelector('[data-report="defender"]').textContent
     const sign = defender === 'Black' ? -1 : 1
-    return komi === sign * Math.ceil(area / 2 + 0.5)
-  })()`), 'SGF komi follows the formula and is given to the defender (attacker pays)')
+    return komi === sign * (area - black - white)
+  })()`), 'SGF komi = crop area - initial visible stones, signed for the defender (attacker pays)')
   const initialSgf = await cdp.evaluate(`document.querySelector('[data-report="sgf"]').value`)
   ok(await cdp.evaluate(`(() => { const ws = Array.from(document.querySelectorAll('svg.goban-svg line')).map((l) => Number(l.getAttribute('stroke-width'))); return Math.max(...ws) === 3 && Math.min(...ws) === 1.15 } )()`), 'goban outer border lines are slightly thicker than inner grid lines (3 vs 1.15)')
   ok((await cdp.evaluate(`document.querySelector('.footer-who').textContent`)).includes('Player 1'), 'footer shows who the current user is')
