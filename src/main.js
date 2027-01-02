@@ -1562,7 +1562,9 @@ function renderBoardReportCard() {
     }
   }
   // …while the SGF is the puzzle's initial setup only (moves do not change it).
-  const sgfText = buildInitialCropSgf(puzzle, geom, roles)
+  // Board report shows the SGF that is actually sent to the engine, including
+  // any engine-only hidden attacker reinforcement stones (not drawn on board).
+  const sgfText = buildInitialCropSgf(puzzle, geom, roles, { forEngine: true })
   const rawProblem = PROBLEM_BY_ID.get(app.currentId)
   const tags = reportTagLabels(rawProblem)
   return `<aside class="board-report" role="note" aria-label="${esc(t('reportBoard'))}">

@@ -87,7 +87,7 @@ try {
   ok((await cdp.evaluate(`document.querySelector('[data-report="sgf"]').value`)).includes('RU[Chinese]'), 'cropped SGF declares Chinese rules for KataGo')
   const fort = await cdp.evaluate(`(() => {
     const pos = window.__tsumego.enginePosition && window.__tsumego.enginePosition()
-    const base = document.querySelector('[data-report="sgf"]').value
+    const report = document.querySelector('[data-report="sgf"]').value
     if (!pos) return null
     const coords = (txt, prop) => {
       const at = txt.indexOf(prop + '[')
@@ -97,22 +97,19 @@ try {
       while (txt[i] === '[') { out.push(txt.slice(i + 1, i + 3)); i += 4 }
       return out
     }
-    const ab = coords(pos.sgfText, 'AB'), bwBase = coords(base, 'AB')
-    const aw = coords(pos.sgfText, 'AW'), awBase = coords(base, 'AW')
-    const extra = ab.filter((c) => !bwBase.includes(c))
+    const ab = coords(report, 'AB'), aw = coords(report, 'AW')
+    const black = Number(document.querySelector('[data-report="black"]').textContent)
+    const white = Number(document.querySelector('[data-report="white"]').textContent)
     return {
-      differs: pos.sgfText !== base,
-      added: extra.length,
-      extra,
-      abOnly: ab.length === bwBase.length + extra.length,
-      awSame: aw.join('|') === awBase.join('|'),
-      baseHidden: extra.every((c) => !bwBase.includes(c) && !awBase.includes(c)),
-      hasRu: pos.sgfText.includes('RU[Chinese]'),
+      same: pos.sgfText === report,
+      hasRu: report.includes('RU[Chinese]'),
+      ab: ab.length, aw: aw.length, black, white,
+      hiddenAdded: ab.length - black,
     }
   })()`)
-  ok(fort && fort.differs && fort.added > 0 && fort.hasRu, 'when the player attacks and KataGo defends, the engine feed adds hidden reinforcement stones')
-  ok(fort && fort.abOnly && fort.awSame, 'the hidden reinforcement adds only attacker-colour (Black) stones')
-  ok(fort && fort.baseHidden, 'the board-report SGF (and board) stays free of the hidden stones')
+  ok(fort && fort.same && fort.hasRu, 'board report shows the engine-feed SGF (including hidden reinforcement stones) when the player attacks and KataGo defends')
+  ok(fort && fort.hiddenAdded > 0, 'the board-report SGF includes hidden attacker-colour (Black) reinforcement stones')
+  ok(fort && fort.aw === fort.white && fort.ab === fort.black + fort.hiddenAdded, 'hidden stones do not change the visible board counts (White matches, Black = visible + hidden)')
   ok(await cdp.evaluate(`(() => { const g = document.querySelector('[data-report="gtp"]'); const s = document.querySelector('[data-report="sgf"]'); if (!g || !s) return false; return g.tagName === 'TEXTAREA' && g.readOnly && g.value === '' && g.getBoundingClientRect().top >= s.getBoundingClientRect().bottom - 1 })()`), 'board report has a read-only GTP console textbox below the SGF box')
   ok(await cdp.evaluate(`(() => {
     const sgf = document.querySelector('[data-report="sgf"]').value
@@ -136,8 +133,8 @@ try {
     const black = Number(document.querySelector('[data-report="black"]').textContent)
     const white = Number(document.querySelector('[data-report="white"]').textContent)
     const inside = (list) => list.every((xy) => xy.charCodeAt(0) - 97 < cols && xy.charCodeAt(1) - 97 < rows)
-    return cols === dims[0] && rows === dims[1] && ab.length === black && aw.length === white && inside(ab) && inside(aw)
-  })()`), 'SGF uses the cropped board size and contains exactly the visible stones')
+    return cols === dims[0] && rows === dims[1] && ab.length >= black && aw.length === white && inside(ab) && inside(aw)
+  })()`), 'SGF uses the cropped board size, contains the visible stones and any hidden attacker edge stones')
   ok(await cdp.evaluate(`(() => {
     const sgf = document.querySelector('[data-report="sgf"]').value
     const at = sgf.indexOf('KM[')
@@ -308,8 +305,19 @@ try {
   await sleep(200)
   st = await state()
   ok(st.currentId === 'ggg-easy-004' && st.prefs.collection === 'all', 'All collections restores the whole-bank queue')
-  const noFort = await cdp.evaluate(`(() => { const p = window.__tsumego.enginePosition(); const base = document.querySelector('[data-report="sgf"]').value; return { id: window.__tsumego.getState().currentId, same: !!p && p.sgfText === base } })()`)
-  ok(noFort.id === 'ggg-easy-004' && noFort.same, 'no hidden reinforcement when the player is the defender and KataGo is the attacker')
+  const noFort = await cdp.evaluate(`(() => {
+    const p = window.__tsumego.enginePosition()
+    const report = document.querySelector('[data-report="sgf"]').value
+    const coords = (prop) => { const at = report.indexOf(prop + '['); if (at < 0) return 0; let i = at + prop.length; let n = 0; while (report[i] === '[') { n++; i += 4 } return n }
+    return {
+      id: window.__tsumego.getState().currentId,
+      same: !!p && p.sgfText === report,
+      ab: coords('AB'), aw: coords('AW'),
+      black: Number(document.querySelector('[data-report="black"]').textContent),
+      white: Number(document.querySelector('[data-report="white"]').textContent),
+    }
+  })()`)
+  ok(noFort.id === 'ggg-easy-004' && noFort.same && noFort.ab === noFort.black && noFort.aw === noFort.white, 'no hidden reinforcement when the player is the defender and KataGo is the attacker')
   await cdp.clickSelector('.topbar [data-action="open-deck"]')
   await sleep(250)
   await cdp.clickSelector('.collection-row[data-set="ggg-easy"]')

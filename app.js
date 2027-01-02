@@ -2503,7 +2503,7 @@
       engineEnable: "Play KataGo when my move leaves the recorded lines",
       engineOn: "On",
       engineOff: "Off",
-      engineEnableHint: "When on, a move outside the SGF tree hands the other side to KataGo. Recorded correct lines and recorded wrong/refutation lines keep the normal SGF flow. If the engine is unavailable or fails, the normal wrong-move feedback is used. When you are the attacker and KataGo defends, extra attacker stones are added along the outer board edges in the engine-only position; they are not shown on the board.",
+      engineEnableHint: "When on, a move outside the SGF tree hands the other side to KataGo. Recorded correct lines and recorded wrong/refutation lines keep the normal SGF flow. If the engine is unavailable or fails, the normal wrong-move feedback is used. When you are the attacker and KataGo defends, extra attacker stones are added along the outer board edges in the engine-only position; they are not shown on the board but appear in the board-report SGF.",
       enginePath: "KataGo executable",
       engineModel: "Model file (.bin.gz)",
       engineConfig: "GTP config file",
@@ -2934,7 +2934,7 @@
       engineEnable: "\u5F53\u6211\u7684\u7740\u6CD5\u8D70\u51FA\u9898\u76EE\u8BB0\u5F55\u7684\u53D8\u5316\u65F6\uFF0C\u7531 KataGo \u63A5\u624B\u4E0B\u68CB",
       engineOn: "\u5F00",
       engineOff: "\u5173",
-      engineEnableHint: "\u5F00\u542F\u540E\uFF0C\u53EA\u6709\u8D70\u51FA SGF \u53D8\u5316\u6811\u7684\u7740\u6CD5\u624D\u4EA4\u7ED9 KataGo \u4EE3\u8868\u53E6\u4E00\u65B9\u843D\u5B50\uFF1B\u8BB0\u5F55\u7684\u6B63\u89E3\u7EBF\u4E0E\u9519\u8BEF\u9A73\u7740\u7EBF\u4ECD\u6309 SGF \u6D41\u7A0B\u8D70\u3002\u5F15\u64CE\u4E0D\u53EF\u7528\u6216\u8BF7\u6C42\u5931\u8D25\u65F6\uFF0C\u4ECD\u6309\u666E\u901A\u9519\u8BEF\u7740\u6CD5\u53CD\u9988\u5904\u7406\u3002\u5F53\u4F60\u4E3A\u653B\u51FB\u65B9\u3001KataGo \u4E3A\u9632\u5B88\u65B9\u65F6\uFF0C\u4EC5\u53D1\u7ED9\u5F15\u64CE\u7684\u5C40\u9762\u4F1A\u6CBF\u68CB\u76D8\u5916\u4FA7\u8FB9\u7F18\u4E3A\u653B\u51FB\u65B9\u589E\u52A0\u68CB\u5B50\uFF1B\u8FD9\u4E9B\u68CB\u5B50\u4E0D\u4F1A\u663E\u793A\u5728\u68CB\u76D8\u4E0A\u3002",
+      engineEnableHint: "\u5F00\u542F\u540E\uFF0C\u53EA\u6709\u8D70\u51FA SGF \u53D8\u5316\u6811\u7684\u7740\u6CD5\u624D\u4EA4\u7ED9 KataGo \u4EE3\u8868\u53E6\u4E00\u65B9\u843D\u5B50\uFF1B\u8BB0\u5F55\u7684\u6B63\u89E3\u7EBF\u4E0E\u9519\u8BEF\u9A73\u7740\u7EBF\u4ECD\u6309 SGF \u6D41\u7A0B\u8D70\u3002\u5F15\u64CE\u4E0D\u53EF\u7528\u6216\u8BF7\u6C42\u5931\u8D25\u65F6\uFF0C\u4ECD\u6309\u666E\u901A\u9519\u8BEF\u7740\u6CD5\u53CD\u9988\u5904\u7406\u3002\u5F53\u4F60\u4E3A\u653B\u51FB\u65B9\u3001KataGo \u4E3A\u9632\u5B88\u65B9\u65F6\uFF0C\u4EC5\u53D1\u7ED9\u5F15\u64CE\u7684\u5C40\u9762\u4F1A\u6CBF\u68CB\u76D8\u5916\u4FA7\u8FB9\u7F18\u4E3A\u653B\u51FB\u65B9\u589E\u52A0\u68CB\u5B50\uFF1B\u8FD9\u4E9B\u68CB\u5B50\u4E0D\u4F1A\u663E\u793A\u5728\u68CB\u76D8\u4E0A\uFF0C\u4F46\u4F1A\u51FA\u73B0\u5728\u68CB\u76D8\u62A5\u544A\u7684 SGF \u4E2D\u3002",
       enginePath: "KataGo \u53EF\u6267\u884C\u6587\u4EF6",
       engineModel: "\u6A21\u578B\u6587\u4EF6\uFF08.bin.gz\uFF09",
       engineConfig: "GTP \u914D\u7F6E\u6587\u4EF6",
@@ -5943,7 +5943,7 @@ ${oldText}`];
         else if (sign < 0) white += 1;
       }
     }
-    const sgfText = buildInitialCropSgf(puzzle, geom, roles);
+    const sgfText = buildInitialCropSgf(puzzle, geom, roles, { forEngine: true });
     const rawProblem = PROBLEM_BY_ID.get(app.currentId);
     const tags = reportTagLabels(rawProblem);
     return `<aside class="board-report" role="note" aria-label="${esc(t("reportBoard"))}">
